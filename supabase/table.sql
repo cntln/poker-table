@@ -98,6 +98,14 @@ alter table holdem.game add column if not exists pf_raises int not null default 
   add column if not exists rit_yes text[] not null default '{}',
   add column if not exists twice boolean not null default false;       -- this hand is being run twice: board2 is the second run
 alter table holdem.session add column if not exists banked int not null default 0;
+-- who can still be reached: each screen checks in as it asks for updates
+create table if not exists holdem.seen (pid text primary key, t timestamptz not null default clock_timestamp()) with (fillfactor = 50, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 200);
+alter table holdem.seen enable row level security;
+revoke all on holdem.seen from public, anon, authenticated;
+alter table holdem.game add column if not exists gone text[] not null default '{}',       -- players whose connection has dropped
+  add column if not exists cohosts text[] not null default '{}';                           -- players trusted to run the table
+alter table holdem.seats add column if not exists graced boolean not null default false,   -- has had the extra time for a dropped connection this hand
+  add column if not exists dropped boolean not null default false;                          -- sat out because the connection dropped, so comes straight back in
 -- a ledger game the table is feeding is locked: its chips can only change at the table, so the two can't drift apart
 do $$ begin
   if not exists (select 1 from information_schema.columns where table_schema = 'poker' and table_name = 'nights' and column_name = 'locked') then
@@ -239,7 +247,7 @@ begin
   b := holdem.after(coalesce(g.button, holdem.rnd(9) + 1), ok);
   if n = 2 then s1 := b; else s1 := holdem.after(b, ok); end if;  -- heads up, the dealer is the small blind
   s2 := holdem.after(s1, ok);
-  update holdem.seats set in_hand = (seat = any(ok)), folded = false, bet = 0, total = 0, acted = false, moved = false, cards = '{}', shown = false, last = null,
+  update holdem.seats set in_hand = (seat = any(ok)), folded = false, bet = 0, total = 0, acted = false, moved = false, cards = '{}', shown = false, last = null, graced = false,
     vpip = false, pfr = false, chance = false, three = false where true;
   update holdem.game set pf_raises = 0 where true;
   o := b;
@@ -555,6 +563,13 @@ begin
   update holdem.game set phase = 'idle', bomb = false, twice = false, rit_open = false, board = '{}', board2 = '{}', result = null, next_at = null, turn = null, sb_seat = null, bb_seat = null where true;
 end $$;
 
+create or replace function holdem.touch(p text) returns void language sql volatile set search_path = '' as $$
+  insert into holdem.seen as s (pid, t) select p, clock_timestamp() where p is not null on conflict (pid) do update set t = excluded.t where s.t < excluded.t - interval '3 seconds'
+$$;
+create or replace function holdem.unreachable() returns text[] language sql volatile set search_path = '' as $$
+  select array(select s.pid from holdem.seats s join holdem.seen n using (pid) where n.t < clock_timestamp() - interval '10 seconds' order by 1)
+$$;
+
 -- Whatever is due: a player out of time, the next all-in card, or the next hand. The caller holds the lock on holdem.game.
 create or replace function holdem.tick() returns boolean language plpgsql volatile set search_path = '' as $$
 declare g holdem.game; p holdem.seats;
@@ -562,7 +577,14 @@ begin
   select * into g from holdem.game;
   if g.turn is not null and g.deadline < clock_timestamp() then
     select * into p from holdem.seats where seat = g.turn;
-    update holdem.seats set away = true where seat = g.turn;
+    -- a dropped connection gets 20 more seconds, once a hand
+    if not p.away and not p.leaving and not p.graced and p.pid = any(holdem.unreachable()) then
+      update holdem.seats set graced = true where seat = g.turn;
+      update holdem.game set deadline = clock_timestamp() + interval '20 seconds', acts = case when jsonb_array_length(acts) > 11 then acts - 0 else acts end
+        || jsonb_build_array(jsonb_build_object('i', coalesce((acts->-1->>'i')::int, 0) + 1, 'no', g.hand_no, 'pid', p.pid, 't', 'Extra time', 'auto', false)) where true;
+      return true;
+    end if;
+    update holdem.seats set away = true, dropped = dropped or (not away and p.pid = any(holdem.unreachable())) where seat = g.turn;
     perform holdem.move(g.turn, case when p.bet >= g.cur_bet then 'check' else 'fold' end, null);
     return true;
   elsif g.runout and g.next_at < clock_timestamp() then perform holdem.next_street(); return true;
@@ -597,7 +619,7 @@ begin
   select * into p from holdem.seats where pid = my;
   return jsonb_build_object(
     'rev', g.rev, 'now', (extract(epoch from clock_timestamp()) * 1000)::bigint,
-    'me', jsonb_build_object('watch', me->>'role' = 'watch', 'host', host, 'pid', my, 'seat', p.seat, 'name', coalesce(p.name, (select name from poker.players where id = my))),
+    'me', jsonb_build_object('watch', me->>'role' = 'watch', 'host', host, 'mod', host or coalesce(my = any(g.cohosts), false), 'pid', my, 'seat', p.seat, 'name', coalesce(p.name, (select name from poker.players where id = my))),
     'hand', case when p.in_hand and not p.folded and cardinality(g.board) >= 3 then holdem.hand_name(holdem.score(p.cards || g.board)) end,
     'hand2', case when (g.bomb or g.twice) and p.in_hand and not p.folded and cardinality(g.board2) >= 3 then holdem.hand_name(holdem.score(p.cards || g.board2)) end,
     'room', holdem.room(my), 
@@ -611,7 +633,7 @@ begin
       'started', (extract(epoch from g.started) * 1000)::bigint, 'twice', g.twice, 'rit', g.rit, 'bank_n', g.bank_n, 'bomb', g.bomb, 'bomb_next', g.bomb_next, 'bomb_pct', g.bomb_pct, 'bomb_ante', g.bomb_ante, 'board2', g.board2,
       'match', g.match, 'squid', g.squid, 'squid_bb', g.squid_bb, 'squid_each', g.squid_each, 'marks', g.marks),
     'back', case when p.seat is null then coalesce((select cashed from holdem.session where pid = my), 0) else 0 end,
-    'seats', coalesce((select jsonb_agg(jsonb_build_object('seat', s.seat, 'pid', s.pid, 'name', s.name, 'stack', s.stack, 'pending', s.pending, 'away', s.away,
+    'seats', coalesce((select jsonb_agg(jsonb_build_object('seat', s.seat, 'pid', s.pid, 'name', s.name, 'stack', s.stack, 'pending', s.pending, 'away', s.away, 'gone', s.pid = any(g.gone),
         'leaving', s.leaving, 'in_hand', s.in_hand, 'folded', s.folded, 'bet', s.bet, 'total', s.total, 'last', s.last, 'shown', s.shown,
         'cards', case when s.shown or s.pid = my then to_jsonb(s.cards) end,
         'has', case when s.shown and cardinality(g.board) >= 3 then holdem.hand_name(holdem.score(s.cards || g.board)) end,
@@ -624,18 +646,28 @@ begin
     'roster', case when host then (select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'key', key) order by created) from poker.players) end,
     'link', g.link and g.night is distinct from 'skip', 'link_on', g.link,
     'linked', case when g.night is not null and g.night <> 'skip' then (select status from poker.nights where id = g.night) end,
+    'cohosts', case when host then to_jsonb(g.cohosts) end,
     'watch_key', case when host then g.watch_key end,
-    'ledger_live', case when host then exists (select 1 from poker.nights where status = 'live' and id is distinct from g.night) end,
+    'ledger_live', case when host or my = any(g.cohosts) then exists (select 1 from poker.nights where status = 'live' and id is distinct from g.night) end,
     'hands', coalesce((select jsonb_agg(jsonb_build_object('no', h.no, 'board', h.board, 'board2', h.board2, 'seats', h.seats, 'result', h.result) order by h.no desc)
       from (select * from holdem.hands order by no desc limit 12) h), '[]'));
 end $$;
 
 /* ---------- what the site calls ---------- */
 create or replace function public.table_poll(k text, seen bigint default 0) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
-declare me jsonb := holdem.who(k); g holdem.game;
+declare me jsonb := holdem.who(k); g holdem.game; my text; gone text[];
 begin
   if me is null then raise exception 'Open your personal link to sign in.' using errcode = '28000'; end if;
   select * into g from holdem.game;
+  my := case when me->>'role' = 'admin' then g.host_pid else me->>'pid' end;
+  perform holdem.touch(my);
+  gone := holdem.unreachable();
+  if gone is distinct from g.gone or exists (select 1 from holdem.seats where pid = my and dropped) then
+    perform 1 from holdem.game for update;
+    update holdem.seats set away = false, dropped = false where pid = my and dropped;      -- back after a dropped connection
+    update holdem.game set gone = holdem.unreachable(), rev = rev + 1 where true;
+    select * into g from holdem.game;
+  end if;
   if (g.turn is not null and g.deadline < clock_timestamp()) or ((g.runout or g.phase = 'done') and g.next_at < clock_timestamp())
      or (g.phase = 'idle' and g.running and (select count(*) from holdem.seats where stack > 0 and not away and not leaving) > 1) then
     perform 1 from holdem.game for update;
@@ -661,6 +693,7 @@ begin
   host := me->>'role' = 'admin';
   select * into g from holdem.game for update;                    -- one change at a time
   my := case when host then g.host_pid else me->>'pid' end;
+  perform holdem.touch(my);
   select * into p from holdem.seats where pid = my;
   amt := round(poker.num(a->'amt'));                              -- cents
 
@@ -702,7 +735,7 @@ begin
 
   elsif t = 'away' then
     if p.seat is null then raise exception 'You aren''t at the table.'; end if;
-    update holdem.seats set away = coalesce((a->>'on')::boolean, true), leaving = false where seat = p.seat;
+    update holdem.seats set away = coalesce((a->>'on')::boolean, true), leaving = false, dropped = false where seat = p.seat;
     if g.turn = p.seat then perform holdem.set_turn(p.seat); end if;
 
   elsif t = 'leave' then
@@ -739,7 +772,11 @@ begin
     update holdem.game set next_at = greatest(next_at, clock_timestamp() + interval '6 seconds') where true;   -- time for everyone to look
     update holdem.hands h set seats = (select jsonb_agg(case when (e->>'seat')::int = p.seat then e || jsonb_build_object('cards', to_jsonb(p.cards)) else e end order by o) from jsonb_array_elements(h.seats) with ordinality q(e, o)) where h.no = g.hand_no;
 
-  elsif not host then raise exception 'Only the host can do that.';
+  elsif not host and not (coalesce(my = any(g.cohosts), false) and t in ('start', 'pause', 'config', 'blinds', 'extras', 'bomb', 'kick', 'sitout', 'undo_buy', 'to_ledger')) then raise exception 'Only the host can do that.';
+
+  elsif t = 'cohost' then                                         -- trust a player to run the table, or stop
+    if not exists (select 1 from poker.players where id = a->>'pid') then raise exception 'Player not found.'; end if;
+    update holdem.game set cohosts = case when (a->>'on')::boolean then array_append(array_remove(cohosts, a->>'pid'), a->>'pid') else array_remove(cohosts, a->>'pid') end where true;
 
   elsif t = 'iam' then
     if p.seat is not null then raise exception 'Leave your seat before changing player.'; end if;
