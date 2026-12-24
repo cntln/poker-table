@@ -538,7 +538,9 @@ begin
     'back', case when p.seat is null then coalesce((select cashed from holdem.session where pid = my), 0) else 0 end,
     'seats', coalesce((select jsonb_agg(jsonb_build_object('seat', s.seat, 'pid', s.pid, 'name', s.name, 'stack', s.stack, 'pending', s.pending, 'away', s.away,
         'leaving', s.leaving, 'in_hand', s.in_hand, 'folded', s.folded, 'bet', s.bet, 'total', s.total, 'last', s.last, 'shown', s.shown,
-        'cards', case when s.shown or s.pid = my then to_jsonb(s.cards) end) order by s.seat) from holdem.seats s), '[]'),
+        'cards', case when s.shown or s.pid = my then to_jsonb(s.cards) end,
+        'has', case when s.shown and cardinality(g.board) >= 3 then holdem.hand_name(holdem.score(s.cards || g.board)) end,
+        'has2', case when s.shown and g.bomb and cardinality(g.board2) >= 3 then holdem.hand_name(holdem.score(s.cards || g.board2)) end) order by s.seat) from holdem.seats s), '[]'),
     'session', coalesce((select jsonb_agg(jsonb_build_object('pid', x.pid, 'name', x.name, 'buys', x.buys, 'bought', (select coalesce(sum(b), 0) from unnest(x.buys) b),
         -- chips in play count as still belonging to whoever bet them until the hand ends
         'now', x.cashed + coalesce((select s.stack + s.pending + case when g.phase in ('idle', 'done') then 0 else s.total end from holdem.seats s where s.pid = x.pid), 0)) order by x.ord)
