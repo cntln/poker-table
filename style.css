@@ -145,3 +145,43 @@ main{position:relative}#felt{max-width:1500px}#oval{inset:17% 11% 18%}#mid{left:
 .tag.fl{background:#e9ebf2;color:#0a0a0b;font-weight:700}
 @container (max-width:760px){.empty{width:78px;min-height:48px;font-size:15px}}
 @media(max-width:760px){#bar.idle{min-height:64px}}
+
+/* clock, graphs, buy-ins, bomb pots, squid game */
+#clock{font-size:14px;color:#d5d7df;white-space:nowrap;margin-right:4px}#clock::before{content:'';display:inline-block;width:1px;height:14px;background:#45464f;margin-right:9px;vertical-align:-2px}
+#tip{position:fixed;z-index:20;width:320px;max-width:calc(100vw - 16px);background:#1c1c21;border:1px solid #565963;border-radius:16px;padding:12px;box-shadow:0 14px 40px rgba(0,0,0,.7);pointer-events:none}
+[data-seat] .plate{cursor:pointer}
+.grh{display:flex;gap:10px;align-items:baseline;font-size:16px}.grh b{flex:1;overflow:hidden;text-overflow:ellipsis}.gr{text-align:left;max-width:420px}.gr svg{display:block;width:100%;margin:6px 0 4px}
+.gr .ax{stroke:#45464f;fill:none}.gr .fill{fill:var(--hi);opacity:.14}.gr .ln{stroke:var(--hi);stroke-width:2;fill:none;stroke-linejoin:round}.gr .inl{stroke:#a4a6b0;stroke-width:1.5;stroke-dasharray:4 4;fill:none}.gr .dot{fill:var(--hi);stroke:#1c1c21;stroke-width:2}.gr text{fill:#a4a6b0;font-size:11px}
+.grk{display:flex;justify-content:space-between;font-size:14px;color:#a4a6b0}.grk b{color:var(--ink)}.key::before{content:'';display:inline-block;width:16px;border-top:2px dashed #a4a6b0;margin-right:6px;vertical-align:4px}
+.scores td{vertical-align:top}.lnk{background:none;border:0;padding:0;min-height:28px;font-weight:700;font-size:16px;color:var(--ink);text-decoration:underline dotted #7c7e89;text-underline-offset:4px}
+.buys{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}.buys span{background:#2b2b33;border-radius:99px;padding:1px 9px;font-size:13px;font-weight:600}
+.tot td{font-weight:800;border-bottom:0;border-top:2px solid #565963}.tot .mut{font-weight:500;font-size:13px}
+.potrow{display:flex;gap:10px;align-items:center;justify-content:center}.boom{background:#e5532d;color:#fff;font:800 15px Outfit,sans-serif;border-radius:99px;padding:4px 12px;white-space:nowrap}.hh .boom{font-size:12px;padding:2px 8px}
+#mid.two{gap:7px}#mid.two .board .c{--w:calc(var(--cb)*.74)}#mid.two .board{min-height:calc(var(--cb)*1.05)}
+.sq{font-size:.95em}.sqmsg{background:#000;border:2px solid var(--hi);border-radius:12px;padding:6px 12px;font-weight:700;font-size:15px;max-width:360px}
+.has{white-space:pre-line}
+@container (max-width:760px){#mid.two .board .c{--w:calc(var(--cs)*min(12cqw,54px))}#mid.two .board{min-height:0}#mid.two .used{display:none}#mid.two:has(.msg:not(:empty)) .pot{display:none}.boom{font-size:13px;padding:2px 9px}.sqmsg{font-size:13px;max-width:210px;padding:4px 8px}}
+
+/* the controls are always there; everything else sits bottom left */
+#util{position:absolute;left:14px;bottom:14px;display:grid;gap:6px;width:104px;z-index:6}#util:empty{display:none}
+#util button{min-height:40px;font-size:14px;padding:0 8px;background:#1f1f25;border-color:#45464f}#util .pri{background:var(--ok);border-color:var(--ok);color:#04150d;font-weight:800}
+#bar.mine.wait{border-color:#45464f;box-shadow:none}#bar.wait .ttlrow b{color:var(--ink);font-size:18px}#bar .ttlrow{min-height:34px;align-items:center}#bar .ttlrow .sm{min-height:34px;font-size:14px}
+#bar.wait .mv{background:#26262d;color:#e2e4ea;box-shadow:inset 0 0 0 2px #45464f}
+#bar.wait .mv.fold{box-shadow:inset 0 0 0 2px #d8384a}#bar.wait .mv.ok{box-shadow:inset 0 0 0 2px var(--ok)}#bar.wait .mv.go{box-shadow:inset 0 0 0 2px var(--hi)}
+#bar.wait .mv.fold.set{background:#d8384a;color:#fff}#bar.wait .mv.ok.set{background:var(--ok);color:#04150d}#bar.wait .mv.go.set{background:var(--hi);color:#1d1400}
+#bar.off>*:not(.ttlrow){opacity:.35}#bar.wait .mv{font-size:18px}
+#bar.ask{max-width:min(420px,60vw)}
+/* chips from a buy-in stay clear of the cards */
+.cards:not(.me) .buyin{left:4px;bottom:calc(100% + 6px);width:56px;height:56px;font-size:14px;border-width:4px}
+.scores .br td{padding-top:0}.scores tr:has(+.br) td{border-bottom:0;padding-bottom:3px}.buys{margin:0 0 4px}.gr{max-width:none}
+@container (max-width:760px){#mid.two .board .c{--w:calc(var(--cs)*min(10.8cqw,50px))}.cards:not(.me) .buyin{left:0;width:44px;height:44px;font-size:12px;border-width:3px}}
+@media(max-width:760px){
+ #util{position:static;width:auto;display:flex;margin:0 8px 6px}#util button{flex:1;min-height:40px}
+ #bar.mine{min-height:0;padding:8px 10px;gap:6px}#bar.wait .mv,.mv{min-height:58px;font-size:17px}.pre button{min-height:40px}#bar .size input[type=range]{height:36px}#bar .size .amt{min-height:40px}#bar.idle{min-height:0;padding:0;margin:0}
+ header::after{content:'';flex-basis:100%;order:2}nav{display:contents}.test,#sync,#clock{order:1}nav button,nav a{order:3;flex:1;justify-content:center;padding:0 6px!important}.ttl{flex-basis:100%}
+}
+
+.cards:not(.me) .buyin{left:16px}
+@container (max-width:760px){.cards:not(.me) .buyin{left:18px}.me .has{line-height:1.15}#felt:has(#mid.two) .me .has{font-size:12px}}
+@media(max-width:760px){#util button{min-height:36px}header{gap:4px 10px}.scores td,.scores th{padding:7px 4px}}
+@container (max-width:760px){#mid:has(.sqmsg) .used{display:none}}
