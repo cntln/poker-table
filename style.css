@@ -185,3 +185,6 @@ main{position:relative}#felt{max-width:1500px}#oval{inset:17% 11% 18%}#mid{left:
 @container (max-width:760px){.cards:not(.me) .buyin{left:18px}.me .has{line-height:1.15}#felt:has(#mid.two) .me .has{font-size:12px}}
 @media(max-width:760px){#util button{min-height:36px}header{gap:4px 10px}.scores td,.scores th{padding:7px 4px}}
 @container (max-width:760px){#mid:has(.sqmsg) .used{display:none}}
+#mid{left:50%}
+@media(min-width:761px){#bar.mine{width:min(450px,calc(50vw - 134px));max-width:none}}
+@media(max-height:720px) and (min-width:761px){#bar.mine{gap:6px;padding:9px 12px}#bar .ttlrow{min-height:28px}.mv{min-height:54px;font-size:18px}.mv small{font-size:15px}.pre button,#bar .size .amt{min-height:36px}#bar .size input[type=range]{height:34px}}
