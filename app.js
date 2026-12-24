@@ -11,7 +11,10 @@ const card = (c, cls = '') => c == null ? `<span class="c back ${cls}" aria-labe
 const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
 const qk = new URLSearchParams(location.search).get('k');
 if (qk) { store('pgKey', qk); history.replaceState(null, '', location.pathname); }
-const KEY = qk || store('pgKey');
+// The spectators' link only lasts for this tab, and never replaces a player's own sign-in
+const qw = new URLSearchParams(location.search).get('watch'); let watchKey = null;
+try { if (qw) { sessionStorage.setItem('watchKey', qw); history.replaceState(null, '', location.pathname); } if (qk) sessionStorage.removeItem('watchKey'); watchKey = qw || sessionStorage.getItem('watchKey'); } catch { watchKey = qw; }
+const KEY = qk || watchKey || store('pgKey');
 let S = null, skew = 0, busy = false, wheel = 0, sndWait = 0, guard = 0, showing = 0, showTimer = null, raise = null, betKey = '', lastTurn = '', touched = false, warned = '', wonHand = null, shownBoard = '', dlg = null, dlgSig = '', ask = null, fails = 0, actx = null;
 
 /* Each player's own look and sound, kept on this device */
@@ -69,7 +72,7 @@ const inPlay = () => !['idle', 'done'].includes(S.game.phase);
 function draw() {
   $('#felt').hidden = false;
   const g = S.game, T = tall() ? TALL : S.me.seat ? ($('#felt').clientHeight < 720 ? SHORT : WIDE) : WATCH, base = S.me.seat || 1, won = {}, wonWith = {};
-  $('#info').textContent = `Blinds ${usd(g.sb)}/${usd(g.bb)}`; $('#bHost').hidden = !S.me.host;
+  $('#bHost').hidden = !S.me.host; $('#ledger').hidden = S.me.watch; $('#watching').hidden = !S.me.watch;
   if (g.result) for (const w of g.result.wins) { won[w.seat] = (won[w.seat] || 0) + w.amt; if (!wonWith[w.seat]) wonWith[w.seat] = w.hand; }
   const freshWin = g.phase === 'done' && wonHand !== g.no, wins = g.phase === 'done' ? g.result.wins : [];
   if (freshWin) { wonHand = g.no; showing = 0; clearInterval(showTimer); if (wins.length > 1) { const no = g.no; showTimer = setInterval(() => { if (!S || S.game.no !== no || S.game.phase !== 'done') return clearInterval(showTimer); showing++; draw(); }, Math.max(1500, 6300 / wins.length)); } }
@@ -79,7 +82,7 @@ function draw() {
   let h = '';
   for (let n = 1; n <= 9; n++) {
     const i = (n - base + 9) % 9, [x, y] = S.me.seat || i || !tall() ? T[i] : [50, 84], s = seatOf(n), at = `left:${x}%;top:${y}%`;
-    if (!s) { h += `<div class="seat" style="${at}"><div class="hole"></div>${!S.me.seat && S.me.pid ? `<button class="empty" data-sit="${n}" aria-label="Sit in seat ${n}">Sit</button>` : (S.me.seat ? '<span class="gap">Empty</span>' : '<span class="empty">Open</span>')}</div>`; continue; }
+    if (!s) { h += `<div class="seat" style="${at}"><div class="hole"></div>${!S.me.seat && S.me.pid ? `<button class="empty" data-sit="${n}" aria-label="Sit in seat ${n}">Sit</button>` : (S.me.seat || S.me.watch ? '<span class="gap">Empty</span>' : '<span class="empty">Open</span>')}</div>`; continue; }
     const me = n === S.me.seat, has = s.in_hand && (!s.folded || me), turn = g.turn === n;
     const cards = has ? (s.cards && s.cards.length ? s.cards : [null, null]) : [];
     const f = flash[s.pid], fl = f && f.no === g.no && f.until > Date.now() && !won[n] ? f.t : '';
@@ -121,7 +124,7 @@ setInterval(clock, 250);
 addEventListener('resize', () => S && draw());
 // Real recordings of chips, cards and a knock on wood (see sounds/LICENSE.txt). Lists are takes to choose between, so repeats don't sound identical
 const TAKES = { check: ['check1', 'check2'], call: ['chip1', 'chip2', 'chip3'], raise: ['raise1', 'raise2', 'raise3'], allin: ['allin1'], fold: ['fold1', 'fold2'], deal: ['deal1', 'deal2'], flip: ['flip1', 'flip2'],
-  buy: ['buy1'], bomb: ['bomb'], squid: ['squid'], turn: ['turn'], low: ['low'], win: ['pot'], other: ['pot'] };
+  buy: ['buy1'], bomb: ['bomb'], squid: ['squid'], turn: ['turn'], low: ['low'], blinds: ['blinds'], win: ['pot'], other: ['pot'] };
 const LOUD = { other: .5 }, QUIET = ['deal', 'flip', 'fold', 'other', 'buy', 'call', 'raise'];
 const clips = {}, lastTake = {}; let spare = false;
 // Only the window you used last makes sound, so two open tabs can't play everything twice
@@ -146,6 +149,7 @@ function events(a, b) {
   const seen = ga.acts.at(-1)?.i || 0;
   for (const m of gb.acts) if (m.i > seen) { flash[m.pid] = { t: m.t + (m.auto ? ' (away)' : ''), no: m.no, until: Date.now() + 2600 }; out.push({ Fold: 'fold', Check: 'check', Call: 'call', 'All in': 'allin' }[m.t] || 'raise'); }
   if (gb.acts.length && gb.acts.at(-1).i > seen) setTimeout(() => S && draw(), 2650);
+  if (gb.bb !== ga.bb || gb.sb !== ga.sb) setTimeout(() => banner(`Blinds are now ${usd(gb.sb)}/${usd(gb.bb)}`, gb.up_mins > 0 && gb.up_how !== 'alert' ? `Next rise in ${gb.up_mins} minutes` : ''), 300);
   if (gb.no > ga.no && gb.phase !== 'done') out.push(gb.bomb ? 'bomb' : 'deal');
   if (gb.phase === 'done' && gb.result.squid && !(ga.no === gb.no && ga.phase === 'done')) setTimeout(() => sfx('squid'), 1500);
   if (same && gb.board.length > ga.board.length) out.push('flip');
@@ -214,7 +218,22 @@ function hideTip() { tip = null; pinned = false; $('#tip').hidden = true; }
 const plateAt = e => { const p = e.target.closest?.('.plate'), n = p && +p.closest('[data-seat]').dataset.seat, s = n && S && seatOf(n); return s ? s.pid : null; };
 document.addEventListener('pointermove', e => { if (e.pointerType !== 'mouse' || pinned) return; const p = plateAt(e); if (p !== tip) p ? showTip(p) : hideTip(); });
 document.addEventListener('click', e => { const p = plateAt(e); if (p && !(pinned && tip === p)) { showTip(p); pinned = true; } else if (tip) hideTip(); });
+let alertT, told = '';
+function banner(big, small) {
+  const el = $('#alert'); el.innerHTML = `<b>${esc(big)}</b>${small ? `<span>${esc(small)}</span>` : ''}`; ($('#dlg').open ? $('#dlg') : document.body).append(el); el.hidden = false; el.classList.remove('in'); void el.offsetWidth; el.classList.add('in');
+  clearTimeout(alertT); alertT = setTimeout(() => { el.hidden = true; }, 7000); sfx('blinds');
+}
+// The countdown beside the blinds, and the warnings
+function blindClock() {
+  const g = S.game, pair = (a, b) => `${usd(a)}/${usd(b)}`, on = g.up_mins > 0 && g.up_at, left = on ? g.up_at - Date.now() - skew : 0, alone = g.up_how === 'alert';
+  const m = Math.max(0, Math.ceil(left / 1000)), el = $('#info');
+  el.textContent = `Blinds ${pair(g.sb, g.bb)}${on ? (left > 0 ? ` · up in ${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}` : alone ? ' · time to put them up' : ' · up next hand') : ''}`; el.classList.toggle('soon', !!on && left <= 60000);
+  if (!on || !g.running) return; const k = left <= 0 ? 'now' : left <= 60000 && g.up_mins > 1 ? 'soon' : ''; if (!k || told === g.up_at + k) return;
+  const stale = left < -15000; told = g.up_at + k; if (stale) return;
+  if (k === 'soon') banner('Blinds go up in 1 minute', alone ? '' : `To ${pair(...g.up_next)}`); else if (alone) banner('Time to put the blinds up', S.me.host ? 'Pause, then change them in Host' : 'The host will change them');
+}
 function gameClock() {
+  if (S) blindClock();
   const t = S && S.game.started, el = $('#clock'); el.hidden = !t; if (!t) return;
   const s = Math.max(0, Math.floor((Date.now() + skew - t) / 1000)); el.textContent = `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
@@ -228,8 +247,8 @@ const canPlan = () => { const g = S.game, s = mine(); return !!s && inPlay() && 
 const canRaise = () => { const g = S.game, s = mine(); return g.turn === s.seat ? S.can_raise : s.bet + s.stack > g.cur_bet && S.seats.some(x => x !== s && x.in_hand && !x.folded && x.stack > 0); };
 function bar() {
   if (!S) return; const g = S.game, s = mine(), yours = !!s && g.turn === s.seat, dis = busy || (yours && Date.now() < guard) ? 'disabled' : '';
-  const go = S.me.host && S.me.pid ? (g.running ? '<button data-a="pause">Pause</button>' : `<button class="${S.seats.filter(x => x.stack > 0 && !x.away).length > 1 ? 'pri' : ''}" data-a="start">${g.no ? 'Carry on' : 'Start'}</button>`) : '';
-  const u = (s ? `<button data-a="buy">${s.stack || s.pending ? 'Add chips' : 'Rebuy'}</button><button data-a="${s.away ? 'back' : 'away'}" class="${s.away ? 'pri' : ''}">${s.away ? 'I’m back' : 'Sit out'}</button><button data-a="leave">Leave</button>` : '') + go;
+  const go = S.me.host && S.me.pid ? (g.running ? '<button data-a="pause" class="uyel">Pause</button>' : `<button class="${S.seats.filter(x => x.stack > 0 && !x.away).length > 1 ? 'pri' : ''}" data-a="start">${g.no ? 'Carry on' : 'Start'}</button>`) : '';
+  const u = (s ? `<button data-a="buy" class="ugo">${s.stack || s.pending ? 'Add chips' : 'Rebuy'}</button><button data-a="${s.away ? 'back' : 'away'}" class="${s.away ? 'pri' : ''}">${s.away ? 'I’m back' : 'Sit out'}</button><button data-a="leave" class="ured">Leave</button>` : '') + go;
   if (u !== utilHTML) { utilHTML = u; $('#util').innerHTML = u; }
   if (S.me.host && !S.me.pid) { $('#bar').className = 'ask'; return setBar(`<p class="hint">Which player are you? The host link can sit as any one player.</p><div class="row"><select id="iam" style="width:auto" aria-label="Your player">${S.roster.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select><button class="pri" data-a="iam">That’s me</button></div>`); }
   if (!s) { $('#bar').className = 'idle'; return setBar(S.seats.length >= 9 ? '<p class="hint">The table is full.</p>' : ''); }
@@ -292,14 +311,17 @@ addEventListener('wheel', e => {
 /* ---------- pop-ups ---------- */
 const usual = () => S.room == null ? S.game.buy_in : Math.min(S.game.buy_in, S.room), most = () => S.room == null ? '' : `<p>Match the stack: the most you can add is <b>${usd(S.room)}</b>.</p>`;
 const VIEWS = {
-  sit: () => S.back > 0 ? `<h2>Welcome back</h2><form data-f="sit"><p>You left with <b>${usd(S.back)}</b>. Sit down and you’ll have it back on your stack. It isn’t a new buy-in.</p><div class="close"><button class="pri">Sit down with ${usd(S.back)}</button></div></form>` : `<h2>Take seat ${ask}</h2><form data-f="sit"><p class="mut">Practice chips only. Nothing here touches the ledger unless the host sends it.</p>${most()}<label>Buy-in<input id="fAmt" inputmode="decimal" value="${(usual() / 100).toFixed(2)}"></label><div class="close"><button class="pri">Sit down</button></div></form>`,
+  sit: () => S.back > 0 ? `<h2>Welcome back</h2><form data-f="sit"><p>You left with <b>${usd(S.back)}</b>. Sit down and you’ll have it back on your stack. It isn’t a new buy-in.</p><div class="close"><button class="pri">Sit down with ${usd(S.back)}</button></div></form>` : `<h2>Take seat ${ask}</h2><form data-f="sit"><p class="mut">${S.link ? 'This goes into the ledger against your name.' : 'This isn’t linked to the ledger, so nothing goes in until the host sends it.'}</p>${most()}<label>Buy-in<input id="fAmt" inputmode="decimal" value="${(usual() / 100).toFixed(2)}"></label><div class="close"><button class="pri">Sit down</button></div></form>`,
   buy: () => S.room != null && S.room < S.game.bb ? '<h2>Add chips</h2><p>You already have as much as the biggest stack, so you can’t add any more right now.</p>' : `<h2>Add chips</h2><form data-f="add"><p class="mut">${inPlay() && mine()?.in_hand ? 'You’re in a hand, so these arrive when it ends.' : 'These go straight on your stack.'}</p>${most()}<label>Amount<input id="fAmt" inputmode="decimal" value="${(usual() / 100).toFixed(2)}"></label><div class="close"><button class="pri">Add chips</button></div></form>`,
-  prefs: () => `<h2>Settings</h2><p class="mut">These only change your own screen, and are remembered on this device.</p>${Object.entries(OPTS).map(([k, [t, os]]) => `<fieldset class="opt"><legend>${t}</legend><div class="ch">${os.map(([v, l, c]) => `<button data-set="${k}" data-v="${v}" aria-pressed="${pref[k] === v}">${c ? `<span class="sw" style="background:${c}"></span>` : ''}${l}</button>`).join('')}</div></fieldset>`).join('')}<p class="mut">Shortcuts on your turn: scroll to change your bet (hold Shift for bigger steps), <b>C</b> to check or call, <b>F</b> to fold.</p><div class="opt"><b>Listen</b><div class="ch" style="margin-top:8px">${[['check', 'Check'], ['call', 'Call'], ['raise', 'Raise'], ['allin', 'All in'], ['fold', 'Fold'], ['deal', 'Deal'], ['turn', 'Your turn'], ['low', 'Low time'], ['win', 'Win'], ['buy', 'Buy-in']].map(([n, l]) => `<button data-hear="${n}">${l}</button>`).join('')}</div></div><button data-set="reset">Reset to default</button>`,
-  leave: () => `<h2>Leave the table?</h2><p>${mine()?.in_hand && inPlay() ? 'You’ll fold at your next turn if there’s a bet, then leave with what’s left. Sit down again any time tonight and you’ll get it back.' : 'Your chips are kept for you. Sit down again any time tonight and you’ll get the same amount back.'}</p><div class="row"><button class="danger" data-d="leave">Leave</button></div>`,
+  prefs: () => `<h2>Settings</h2><p class="mut">These only change your own screen, and are remembered on this device.</p>${Object.entries(OPTS).map(([k, [t, os]]) => `<fieldset class="opt"><legend>${t}</legend><div class="ch">${os.map(([v, l, c]) => `<button data-set="${k}" data-v="${v}" aria-pressed="${pref[k] === v}">${c ? `<span class="sw" style="background:${c}"></span>` : ''}${l}</button>`).join('')}</div></fieldset>`).join('')}<p class="mut">Shortcuts on your turn: scroll to change your bet (hold Shift for bigger steps), <b>C</b> to check or call, <b>F</b> to fold.</p><div class="opt"><b>Listen</b><div class="ch" style="margin-top:8px">${[['check', 'Check'], ['call', 'Call'], ['raise', 'Raise'], ['allin', 'All in'], ['fold', 'Fold'], ['deal', 'Deal'], ['turn', 'Your turn'], ['low', 'Low time'], ['blinds', 'Blinds up'], ['win', 'Win'], ['buy', 'Buy-in']].map(([n, l]) => `<button data-hear="${n}">${l}</button>`).join('')}</div></div><button data-set="reset">Reset to default</button>`,
+  leave: () => `<h2>Leave the table?</h2><p>${mine()?.in_hand && inPlay() ? 'You’ll fold at your next turn if there’s a bet, then leave with what’s left. Sit down again any time tonight and you’ll get it back.' : 'Your chips are kept for you. Sit down again any time tonight and you’ll get the same amount back.'}</p><div class="close"><button class="danger" data-d="leave">Leave the table</button></div>`,
   scores: () => { const r = [...S.session].sort((a, b) => (b.now - b.bought) - (a.now - a.bought)), sum = k => r.reduce((a, x) => a + x[k], 0), n = r.reduce((a, x) => a + x.buys.length, 0);
     return `<h2>Scores</h2>${r.length ? `<table class="scores"><tr><th>Player</th><th>Bought in</th><th>Has now</th><th>Up or down</th></tr>${r.map(x => { const d = x.now - x.bought; return `<tr><td><button class="lnk" data-graph="${esc(x.pid)}" aria-expanded="${open === x.pid}">${esc(x.name)}</button></td><td class="n">${usd(x.bought)}</td><td class="n">${usd(x.now)}</td><td class="n ${d > 0 ? 'up' : d < 0 ? 'dn' : ''}">${d > 0 ? '+' : ''}${usd(d)}</td></tr><tr class="br"><td colspan="4"><div class="buys n">${x.buys.map(b => `<span>${usd(b)}</span>`).join('')}</div></td></tr>${open === x.pid ? `<tr><td colspan="4">${graph(x.pid)}</td></tr>` : ''}`; }).join('')}<tr class="tot"><td>Total <span class="mut">${n} buy-in${n === 1 ? '' : 's'}</span></td><td class="n">${usd(sum('bought'))}</td><td class="n">${usd(sum('now'))}</td><td class="n">${sum('now') === sum('bought') ? '✓ Adds up' : usd(sum('now') - sum('bought'))}</td></tr></table><p class="mut" style="margin-top:12px">Each chip under a name is one buy-in. Tap a name for their graph. Bets in the current hand count as yours until it ends.</p>` : '<p class="mut">Nobody has bought in yet.</p>'}`; },
-  hands: () => `<h2>Last hands</h2>${S.hands.map(h => `<div class="hh"><b>Hand ${h.no}</b>${h.board2 && h.board2.length ? ' <span class="boom">Bomb pot</span>' : ''} · ${h.result.wins.map(w => `${esc(w.name)} won ${usd(w.amt)}${w.board ? ` on the ${w.board === 1 ? 'top' : 'bottom'} board` : ''}${w.hand ? ` with ${esc(w.hand.toLowerCase())}` : ''}`).join(', ')}${h.result.squid ? `<div>🦑 ${esc(h.result.squid.name)} had the last marker and paid ${usd(h.result.squid.owe)}</div>` : ''}<div class="row">${h.board.map(c => card(c)).join('') || '<span class="mut">Ended before the flop</span>'}</div>${h.board2 && h.board2.length ? `<div class="row">${h.board2.map(c => card(c)).join('')} <span class="mut">bottom board</span></div>` : ''}${h.seats.filter(s => s.cards).map(s => { const ws = h.result.showdown ? h.result.wins.filter(x => x.seat === s.seat) : []; return `<div class="row">${s.cards.map(c => card(c)).join('')} <span>${esc(s.name)}</span>${ws.map(w => `<span class="wonw"><span class="mut">won with</span>${bestFive([...s.cards, ...(w.board === 2 ? h.board2 : h.board)]).map(c => card(c)).join('')}</span>`).join('')}</div>`; }).join('')}</div>`).join('') || '<p class="mut">No hands played yet.</p>'}`,
+  hands: () => `<h2>Last hands</h2>${S.hands.map(h => { const w = h.result.wins.filter(x => x.pid ? x.pid === S.me.pid : x.name === S.me.name).reduce((a, x) => a + x.amt, 0); return [h, w]; }).map(([h, mineWon]) => `<div class="hh ${mineWon ? 'won-me' : ''}"><b>Hand ${h.no}</b>${mineWon ? ` <span class="wtag n">You won ${usd(mineWon)}</span>` : ''}${h.board2 && h.board2.length ? ' <span class="boom">Bomb pot</span>' : ''} · ${h.result.wins.map(w => `${esc(w.name)} won ${usd(w.amt)}${w.board ? ` on the ${w.board === 1 ? 'top' : 'bottom'} board` : ''}${w.hand ? ` with ${esc(w.hand.toLowerCase())}` : ''}`).join(', ')}${h.result.squid ? `<div>🦑 ${esc(h.result.squid.name)} had the last marker and paid ${usd(h.result.squid.owe)}</div>` : ''}<div class="row">${h.board.map(c => card(c)).join('') || '<span class="mut">Ended before the flop</span>'}</div>${h.board2 && h.board2.length ? `<div class="row">${h.board2.map(c => card(c)).join('')} <span class="mut">bottom board</span></div>` : ''}${h.seats.filter(s => s.cards).map(s => { const ws = h.result.showdown ? h.result.wins.filter(x => x.seat === s.seat) : []; return `<div class="row">${s.cards.map(c => card(c)).join('')} <span>${esc(s.name)}</span>${ws.map(w => `<span class="wonw"><span class="mut">won with</span>${bestFive([...s.cards, ...(w.board === 2 ? h.board2 : h.board)]).map(c => card(c)).join('')}</span>`).join('')}</div>`; }).join('')}</div>`).join('') || '<p class="mut">No hands played yet.</p>'}`,
   host: () => { const g = S.game, d = v => (v / 100).toFixed(2); return `<h2>Host controls</h2><form data-f="config"><div class="g2"><label>Small blind<input id="cSb" inputmode="decimal" value="${d(g.sb)}"></label><label>Big blind<input id="cBb" inputmode="decimal" value="${d(g.bb)}"></label><label>Usual buy-in<input id="cBuy" inputmode="decimal" value="${d(g.buy_in)}"></label><label>Most per player (0 = no limit)<input id="cCap" inputmode="decimal" value="${d(g.cap)}"></label><label>Seconds per turn<input id="cSec" inputmode="numeric" value="${g.turn_secs}"></label><label>Match the stack<select id="cMatch"><option value="1">On: up to the biggest stack</option><option value="0" ${g.match ? '' : 'selected'}>Off</option></select></label></div><button class="pri">Save settings</button></form>
+    <h3>Blinds going up</h3><form data-f="blinds"><p class="mut">Everyone sees a countdown next to the blinds, and gets an alert one minute before and again when they change. A rise starts with the next hand.</p>
+    <div class="g2"><label>Every (minutes, 0 = never)<input id="uMins" inputmode="numeric" value="${g.up_mins}"></label><label>What happens<select id="uHow"><option value="double">Blinds double</option><option value="half" ${g.up_how === 'half' ? 'selected' : ''}>Up by half</option><option value="alert" ${g.up_how === 'alert' ? 'selected' : ''}>Just alert us, I’ll change them</option></select></label></div>
+    <button class="pri">Save blind timer</button></form>
     <h3>Bomb pots</h3><form data-f="extras"><p class="mut">Everyone puts in the ante, there’s no betting before the flop, and two boards are dealt. The best hand on each board wins half.</p>
     <div class="g2"><label>Chance per hand (%)<input id="xPct" inputmode="numeric" value="${g.bomb_pct}"></label><label>Ante (big blinds)<input id="xAnte" inputmode="numeric" value="${g.bomb_ante}"></label></div>
     <button type="button" data-d="bomb" class="sm">${g.bomb_next ? 'Cancel the next bomb pot' : 'Make the next hand a bomb pot'}</button>
@@ -307,20 +329,25 @@ const VIEWS = {
     <div class="g2"><label>Squid game<select id="xSq"><option value="0">Off</option><option value="1" ${g.squid ? 'selected' : ''}>On</option></select></label><label>Loser pays (big blinds)<input id="xBb" inputmode="numeric" value="${g.squid_bb}"></label><label>Who gets it<select id="xEach"><option value="0">Shared between the others</option><option value="1" ${g.squid_each ? 'selected' : ''}>That much to each player</option></select></label></div>
     <button class="pri">Save bomb pots and squid game</button></form>
     <h3>Players</h3>${S.seats.map(s => `<div class="pl"><b>${esc(s.name)}</b><button class="sm" data-d="undo_buy" data-pid="${esc(s.pid)}">Undo last buy-in</button><button class="sm" data-d="sitout" data-pid="${esc(s.pid)}">Sit out</button><button class="sm" data-d="kick" data-pid="${esc(s.pid)}">Remove</button></div>`).join('') || '<p class="mut">Nobody is sitting down.</p>'}
+    <h3>Ledger link</h3><p class="mut">${S.link_on && !S.link ? 'This session started before linking was added, so it’s being kept out of the ledger. Clear the table below and the next one links by itself.' : S.linked === 'done' ? 'This game has been saved in the ledger. Clear the table to start a new one.' : S.link ? 'On. Every buy-in at the table goes into tonight’s ledger game against that player’s name. For anyone who sits here, the table’s buy-ins replace whatever the ledger had.' : 'Off. Nothing goes into the ledger until you send the results.'}</p>
+    <button type="button" class="sm" data-d="link">${S.link_on ? 'Turn the ledger link off' : 'Turn the ledger link on'}</button>
+    <h3>Spectator link</h3><p class="mut">Anyone with this can watch, but they only see cards everyone can see, and they can’t sit down or change anything.</p>
+    <div class="ch"><button type="button" class="sm" data-link="watch">Copy spectator link</button><button type="button" class="sm" data-d="watch_link">Make a new one</button></div>
     <h3>Player links</h3><p class="mut">Everyone has their own link, tied to their name in the ledger. The same link works every week, and opening it once signs that device in to both the table and the ledger. Send each person only their own.</p>
     ${S.roster.map(p => `<div class="pl"><b>${esc(p.name)}</b><button class="sm" data-link="${esc(p.id)}">Copy table link</button></div>`).join('') || '<p class="mut">Add players in the ledger’s Setup page first.</p>'}
-    <h3>End the session</h3><p class="mut">Pause first and let the hand finish. Sending creates a game in the ledger with everyone’s buy-ins and final stacks, ready for you to check, save or discard. Both options empty this table.</p>
-    <div class="row">${ask === 'to_ledger' || ask === 'clear' ? `<span>${ask === 'clear' ? 'Wipe these scores?' : 'Send these results to the real ledger?'}</span><button class="danger" data-d="${ask}">${ask === 'clear' ? 'Wipe' : 'Send'}</button><button data-d="no">Cancel</button>` : `<button data-ask="to_ledger" ${S.ledger_live ? 'disabled' : ''}>Send to ledger</button><button data-ask="clear">Clear without sending</button>`}</div>${S.ledger_live ? '<p class="mut" style="margin-top:10px">The ledger already has a game running. Save or discard it there before sending this one.</p>' : ''}`; },
+    <h3>End the session</h3><p class="mut">Pause first and let the hand finish. Sending puts everyone’s final stacks in the ledger, ready for you to check and save. Both options empty this table.</p>
+    <div class="row">${ask === 'to_ledger' || ask === 'clear' ? `<span>${ask === 'clear' ? (S.linked === 'live' ? 'Wipe these scores and take their buy-ins out of the ledger?' : 'Wipe these scores?') : 'Send everyone’s final stacks to the ledger?'}</span><button class="danger" data-d="${ask}">${ask === 'clear' ? 'Wipe' : 'Send'}</button><button data-d="no">Cancel</button>` : `<button data-ask="to_ledger" ${S.ledger_live ? 'disabled' : ''}>Send to ledger</button><button data-ask="clear">Clear without sending</button>`}</div>${S.ledger_live ? '<p class="mut" style="margin-top:10px">The ledger already has a game running. Save or discard it there before sending this one.</p>' : ''}`; },
 };
 function openDlg(n, redraw) {
   hideTip();
   const typing = $('#dlgIn').contains(document.activeElement) && document.activeElement.matches('input,select');
   if (redraw && (typing || n === 'sit' || n === 'buy' || n === 'prefs')) return;
-  const html = VIEWS[n]() + '<div class="close"><button data-d="x">Close</button></div>';
+  let html = VIEWS[n]();   // a question gets Cancel beside its button; anything else gets Close
+  html = html.includes('<div class="close">') ? html.replace('<div class="close">', '<div class="close"><button type="button" data-d="x">Cancel</button>') : html + '<div class="close"><button data-d="x">Close</button></div>';
   if (redraw && html === dlgSig) return;
   dlg = n; dlgSig = html; $('#dlgIn').innerHTML = html; if (!$('#dlg').open) $('#dlg').showModal();
 }
-const shut = () => $('#dlg').close(); $('#dlg').addEventListener('close', () => { document.body.append($('#toast')); dlg = null; ask = null; });
+const shut = () => $('#dlg').close(); $('#dlg').addEventListener('close', () => { document.body.append($('#toast'), $('#alert')); dlg = null; ask = null; });
 $('#dlg').addEventListener('click', async e => {
   if (e.target.id === 'dlg') return shut(); const b = e.target.closest('button'); if (!b || b.disabled) return;
   if (b.dataset.hear) return void sfx(b.dataset.hear, 0, true);
@@ -331,20 +358,20 @@ $('#dlg').addEventListener('click', async e => {
     (k === 'reset' ? $('[data-set=reset]') : $(`[data-set="${k}"][data-v="${v}"]`))?.focus({ preventScroll: true }); if (k === 'vol') sfx('turn'); if (k === 'pack') sfx('raise', 0, true); return;
   }
   if (b.dataset.link) {
-    const p = S.roster.find(x => x.id === b.dataset.link), url = `${location.origin}${location.pathname}?k=${encodeURIComponent(p.key)}`;
-    try { await navigator.clipboard.writeText(url); toast(`Copied ${p.name}’s link.`); } catch { prompt(`${p.name}’s link:`, url); } return;
+    const w = b.dataset.link === 'watch', p = w ? { name: 'the spectator' } : S.roster.find(x => x.id === b.dataset.link), url = `${location.origin}${location.pathname}?${w ? 'watch=' + S.watch_key : 'k=' + encodeURIComponent(p.key)}`, say = w ? 'the spectator link' : `${p.name}’s link`;
+    try { await navigator.clipboard.writeText(url); toast(`Copied ${say}.`); } catch { prompt(`${say}:`, url); } return;
   }
   if (b.dataset.graph) { open = open === b.dataset.graph ? null : b.dataset.graph; openDlg('scores'); return loadTrack(); }
   if (b.dataset.ask) { ask = b.dataset.ask; return openDlg('host'); }
   const d = b.dataset.d; if (!d) return; if (d === 'x') return shut(); if (d === 'no') { ask = null; return openDlg('host'); }
-  const ok = await send(d === 'bomb' ? { type: 'bomb', on: !S.game.bomb_next } : { type: d, pid: b.dataset.pid }); if (!ok) return;
-  if (d === 'to_ledger') { shut(); toast('Sent. Opening the ledger…'); setTimeout(() => location.href = $('#ledger').href + '#tonight', 900); } else if (d === 'leave' || d === 'clear') shut(); else toast(d === 'bomb' ? (S.game.bomb_next ? 'The next hand is a bomb pot.' : 'Bomb pot cancelled.') : 'Done.');
+  const ok = await send(d === 'link' ? { type: 'link', on: !S.link_on } : d === 'bomb' ? { type: 'bomb', on: !S.game.bomb_next } : { type: d, pid: b.dataset.pid }); if (!ok) return;
+  if (d === 'to_ledger') { shut(); toast('Sent. Opening the ledger…'); setTimeout(() => location.href = $('#ledger').href + '#tonight', 900); } else if (d === 'leave' || d === 'clear') shut(); else toast(d === 'bomb' ? (S.game.bomb_next ? 'The next hand is a bomb pot.' : 'Bomb pot cancelled.') : d === 'link' ? (S.link ? 'Linked to the ledger.' : 'The ledger link is off.') : d === 'watch_link' ? 'New spectator link made. The old one has stopped working.' : 'Done.');
 });
 $('#dlg').addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target.dataset.f, v = id => cents($(id).value), num = id => parseInt($(id).value, 10);
-  const a = f === 'sit' ? { type: 'sit', seat: ask, amt: $('#fAmt') ? v('#fAmt') : 0 } : f === 'add' ? { type: 'add', amt: v('#fAmt') } : f === 'extras' ? { type: 'extras', bomb_pct: num('#xPct'), bomb_ante: num('#xAnte'), squid: $('#xSq').value === '1', squid_bb: num('#xBb'), squid_each: $('#xEach').value === '1' } : { type: 'config', sb: v('#cSb'), bb: v('#cBb'), buy_in: v('#cBuy'), cap: v('#cCap'), turn_secs: parseInt($('#cSec').value, 10), match: $('#cMatch').value === '1' };
+  const a = f === 'sit' ? { type: 'sit', seat: ask, amt: $('#fAmt') ? v('#fAmt') : 0 } : f === 'add' ? { type: 'add', amt: v('#fAmt') } : f === 'blinds' ? { type: 'blinds', mins: num('#uMins'), how: $('#uHow').value } : f === 'extras' ? { type: 'extras', bomb_pct: num('#xPct'), bomb_ante: num('#xAnte'), squid: $('#xSq').value === '1', squid_bb: num('#xBb'), squid_each: $('#xEach').value === '1' } : { type: 'config', sb: v('#cSb'), bb: v('#cBb'), buy_in: v('#cBuy'), cap: v('#cCap'), turn_secs: parseInt($('#cSec').value, 10), match: $('#cMatch').value === '1' };
   if (Object.values(a).some(x => x == null || Number.isNaN(x))) return toast('Fill in every box.');
-  if (await send(a)) { shut(); if (f === 'config' || f === 'extras') toast('Settings saved.'); }
+  if (await send(a)) { shut(); if (f === 'config' || f === 'extras' || f === 'blinds') toast('Settings saved.'); }
 });
 $('#bHands').onclick = () => S && openDlg('hands'); $('#bScores').onclick = () => S && openDlg('scores'); $('#bPrefs').onclick = () => openDlg('prefs'); $('#bHost').onclick = () => S && openDlg('host');
 loop();

@@ -13,12 +13,12 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=14">
 </head>
 <body>
 <header>
   <div class="ttl"><h1>Poker table</h1><span id="info"></span></div>
-  <span class="test">Practice chips</span>
+  <span class="test" id="watching" hidden>Watching</span>
   <nav><span id="sync" class="warn" role="status">Connecting…</span><span id="clock" class="n" title="How long the game has been running" hidden></span><button id="bHands">Hands</button><button id="bScores">Scores</button><button id="bHost" hidden>Host</button><button id="bPrefs">Settings</button><a id="ledger" href="../private-games/">Ledger</a></nav>
 </header>
 <main id="main">
@@ -26,10 +26,11 @@
   <div id="util"></div>
   <div id="bar"></div>
 </main>
+<div id="alert" role="alert" hidden></div>
 <div id="tip" role="tooltip" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <dialog id="dlg"><div id="dlgIn"></div></dialog>
 <script src="config.js"></script>
-<script src="app.js?v=12"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>
