@@ -27,6 +27,8 @@ create table if not exists holdem.game (
   deadline timestamptz, next_at timestamptz,
   result jsonb
 );
+-- the last few moves, so everyone sees a check or call even when it ended the street
+alter table holdem.game add column if not exists acts jsonb not null default '[]';
 insert into holdem.game default values on conflict do nothing;
 
 create table if not exists holdem.seats (
@@ -289,6 +291,8 @@ begin
     update holdem.game set cur_bet = amt, min_raise = case when full_raise then amt - g.cur_bet else g.min_raise end where true;
   else raise exception 'Unknown move.';
   end if;
+  update holdem.game set acts = case when jsonb_array_length(acts) > 11 then acts - 0 else acts end || jsonb_build_array(jsonb_build_object(
+    'i', coalesce((acts->-1->>'i')::int, 0) + 1, 'no', g.hand_no, 'pid', p.pid, 't', (select last from holdem.seats where seat = s), 'auto', p.away)) where true;
   perform holdem.advance(s);
 end $$;
 
@@ -336,7 +340,8 @@ begin
       and exists (select 1 from holdem.seats where in_hand and not folded and seat <> p.seat and stack > 0),
     'game', jsonb_build_object('sb', g.sb, 'bb', g.bb, 'buy_in', g.buy_in, 'cap', g.cap, 'turn_secs', g.turn_secs, 'running', g.running, 'no', g.hand_no,
       'phase', g.phase, 'runout', g.runout, 'button', g.button, 'turn', g.turn, 'cur_bet', g.cur_bet, 'min_raise', g.min_raise, 'board', g.board,
-      'deadline', (extract(epoch from g.deadline) * 1000)::bigint, 'result', g.result),
+      'deadline', (extract(epoch from g.deadline) * 1000)::bigint, 'result', g.result, 'acts', g.acts),
+    'back', case when p.seat is null then coalesce((select cashed from holdem.session where pid = my), 0) else 0 end,
     'seats', coalesce((select jsonb_agg(jsonb_build_object('seat', s.seat, 'pid', s.pid, 'name', s.name, 'stack', s.stack, 'pending', s.pending, 'away', s.away,
         'leaving', s.leaving, 'in_hand', s.in_hand, 'folded', s.folded, 'bet', s.bet, 'total', s.total, 'last', s.last, 'shown', s.shown,
         'cards', case when s.shown or s.pid = my then to_jsonb(s.cards) end) order by s.seat) from holdem.seats s), '[]'),
@@ -368,7 +373,7 @@ end $$;
 
 create or replace function public.table_act(k text, a jsonb) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
-  me jsonb := poker.who(k); t text := a->>'type'; host boolean; my text; g holdem.game; p holdem.seats; amt int; nm text; nid text; r record; prior int;
+  me jsonb := poker.who(k); t text := a->>'type'; host boolean; my text; g holdem.game; p holdem.seats; amt int; nm text; nid text; r record; prior int; back int := 0;
 begin
   if me is null then raise exception 'Open your personal link to sign in.' using errcode = '28000'; end if;
   host := me->>'role' = 'admin';
@@ -387,22 +392,27 @@ begin
 
   elsif t in ('sit', 'add') then
     if my is null then raise exception 'Choose which player you are first.'; end if;
-    if amt is null or amt < g.bb or amt > 10000000 then raise exception 'Buy in for at least the big blind.'; end if;
+    -- coming back: you get the chips you left with, and it isn't a new buy-in
+    if t = 'sit' and p.seat is null then select x.cashed into back from holdem.session x where x.pid = my; back := coalesce(back, 0); end if;
+    if back > 0 then amt := 0; end if;
+    if back = 0 and (amt is null or amt < g.bb or amt > 10000000) then raise exception 'Buy in for at least the big blind.'; end if;
     select coalesce(sum(b), 0) into prior from holdem.session x, unnest(x.buys) b where x.pid = my;
-    if g.cap > 0 and prior + amt > g.cap then raise exception 'That goes over the $% limit per player.', to_char(g.cap / 100.0, 'FM9999990.00'); end if;
+    if back = 0 and g.cap > 0 and prior + amt > g.cap then raise exception 'That goes over the $% limit per player.', to_char(g.cap / 100.0, 'FM9999990.00'); end if;
     select name into nm from poker.players where id = my;
     if nm is null then raise exception 'You aren''t on the player list any more.'; end if;
     if t = 'sit' then
       if p.seat is not null then raise exception 'You''re already sitting down.'; end if;
       if (a->>'seat')::int not between 1 and 9 or exists (select 1 from holdem.seats where seat = (a->>'seat')::int) then raise exception 'That seat is taken.'; end if;
-      insert into holdem.seats (seat, pid, name, stack) values ((a->>'seat')::int, my, nm, amt);
+      insert into holdem.seats (seat, pid, name, stack) values ((a->>'seat')::int, my, nm, amt + back);
     else
       if p.seat is null then raise exception 'Sit down first.'; end if;
       if p.in_hand then update holdem.seats set pending = pending + amt where seat = p.seat;   -- can't change your stack mid-hand
       else update holdem.seats set stack = stack + amt, away = false where seat = p.seat; end if;
     end if;
-    insert into holdem.session (pid, name, buys) values (my, nm, array[amt])
+    if back > 0 then update holdem.session set cashed = 0, name = nm where pid = my;
+    else insert into holdem.session (pid, name, buys) values (my, nm, array[amt])
       on conflict (pid) do update set buys = holdem.session.buys || amt, name = excluded.name;
+    end if;
 
   elsif t = 'away' then
     if p.seat is null then raise exception 'You aren''t at the table.'; end if;
