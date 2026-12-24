@@ -83,7 +83,8 @@ function draw() {
   const pot = g.phase === 'done' ? g.result.pots.reduce((a, p) => a + p.amt, 0) : S.seats.reduce((a, s) => a + (s.in_hand ? s.total : 0), 0);
   const old = shownBoard.startsWith(g.no + ':') ? shownBoard.split(':')[1].split(',').filter(Boolean).length : 0;
   let msg = '';
-  if (g.phase === 'done') msg = g.result.wins.map(w => `${w.name} wins ${usd(w.amt)}${w.hand ? ' with ' + w.hand.toLowerCase() : ''}`).join(' · ');
+  if (g.phase === 'done' && g.result.wins.length > (tall() ? 1 : 2)) msg = `${g.result.wins.length} players win a share`;
+  else if (g.phase === 'done') msg = g.result.wins.map(w => `${w.name} wins ${usd(w.amt)}${w.hand ? ' with ' + w.hand.toLowerCase() : ''}`).join(' · ');
   else if (g.runout) msg = 'All in';
   else if (g.phase === 'idle') msg = g.running ? 'Waiting for at least two players' : S.seats.length > 1 ? 'The host starts the game' : 'Take a seat to get going';
   else if (!g.running) msg = 'Pausing after this hand';
