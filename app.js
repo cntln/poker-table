@@ -73,7 +73,7 @@ const SHORT = [[50, 86], [24, 84], [8, 45], [8, 20], [28, 12], [50, 11], [72, 12
 const TALL = [[50, 84], [15, 84], [14, 61], [14, 27], [31, 12], [69, 12], [86, 27], [86, 61], [85, 84]];
 // Nobody at the bottom to make room for, so everything is even
 const WATCH = [[50, 82], [27, 82], [9, 62], [10, 33], [31, 12], [69, 12], [90, 33], [91, 62], [73, 82]];
-const tall = () => { const f = $('#felt'); return f.clientWidth < 760 && f.clientHeight > f.clientWidth * .8; };
+const tall = () => { const f = $('#felt'); return f.clientWidth < 760 && f.clientHeight > f.clientWidth * .72; };
 const seatOf = n => S.seats.find(s => s.seat === n), mine = () => S.seats.find(s => s.pid === S.me.pid && s.seat === S.me.seat);
 const inPlay = () => !['idle', 'done'].includes(S.game.phase);
 function draw() {
@@ -102,7 +102,7 @@ function draw() {
     const b = buyFx[s.pid], chip = chipOn(b, g) ? `<span class="buyin n ${b.fresh ? 'fresh' : ''}">+${usd(b.amt)}</span>` : ''; if (b) b.fresh = false;
     const made = wonWith[n] || (me ? (pref.hand === 'on' ? holding(s) : '') : s.shown ? theirs(s) : '');
     h += `<div data-seat="${n}" class="seat ${me ? 'me' : ''} ${cards.length ? 'cards' : ''} ${turn ? 'turn' : ''} ${won[n] ? 'won' : ''} ${won[n] && freshWin ? 'pop' : ''} ${open_ ? '' : (s.in_hand && s.folded) || s.away || (!s.in_hand && inPlay()) ? 'out' : ''}" style="${at}"><div class="hole">${cards.map(c => card(c, used && act.seat === n ? (used.includes(c) ? 'hit' : 'dim') : '')).join('')}</div>${pc}${me && g.phase === 'done' && s.in_hand && !s.shown ? '<button class="showme" data-show>Show cards</button>' : ''}<div class="plate">${chip}<span class="nm">${g.squid && g.marks.includes(s.pid) ? '<span class="sq" title="Still has a marker" aria-label="Still has a marker">🦑</span> ' : ''}${esc(s.name)}</span><span class="st n">${usd(s.stack)}</span>${made ? `<span class="has">${esc(made)}</span>` : ''}${turn ? '<div class="time"><i></i></div><span class="secs n" hidden></span>' : ''}${g.button === n && g.no ? '<span class="btnD" title="Dealer">D</span>' : ''}</div>${note ? `<span class="tag ${won[n] ? 'w' : ''} ${s.gone && note === 'Connection lost' ? 'lost' : unlucky ? 'bb' : fl || shows ? 'fl' : ''}">${esc(note)}</span>` : ''}</div>`;
-    const cx = 50, cy = 46, k = tall() ? .36 : .33, lift = i === 0 ? .5 : k;
+    const cx = 50, cy = 46, k = tall() ? ($('#felt').clientHeight < 440 ? .43 : .36) : .33, lift = i === 0 ? .5 : k;
     if (s.bet && inPlay()) h += `<span class="bet n" style="left:${x + (cx - x) * lift}%;top:${y + (cy - y) * lift}%">${usd(s.bet)}</span>`;
   }
   $('#seats').innerHTML = h;
