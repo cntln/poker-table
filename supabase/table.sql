@@ -97,7 +97,8 @@ alter table holdem.game add column if not exists pf_raises int not null default 
   add column if not exists rit_open boolean not null default false,    -- waiting for the all-in players to answer
   add column if not exists rit_yes text[] not null default '{}',
   add column if not exists twice boolean not null default false;       -- this hand is being run twice: board2 is the second run
-alter table holdem.session add column if not exists banked int not null default 0;
+alter table holdem.session add column if not exists banked int not null default 0,
+  add column if not exists last_req text;                                                  -- the last buy-in request, so pressing again after a lost reply isn't charged twice
 -- who can still be reached: each screen checks in as it asks for updates
 create table if not exists holdem.seen (pid text primary key, t timestamptz not null default clock_timestamp()) with (fillfactor = 50, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 200);
 alter table holdem.seen enable row level security;
@@ -707,6 +708,7 @@ begin
 
   elsif t in ('sit', 'add') then
     if my is null then raise exception 'Choose which player you are first.'; end if;
+    if exists (select 1 from holdem.session where pid = my and last_req = left(a->>'req', 60)) then return holdem.view(me); end if;
     -- coming back: you get the chips you left with, and it isn't a new buy-in
     if t = 'sit' and p.seat is null then select x.cashed into back from holdem.session x where x.pid = my; back := coalesce(back, 0); end if;
     if back > 0 then amt := 0; end if;
@@ -732,6 +734,7 @@ begin
     else insert into holdem.session (pid, name, buys) values (my, nm, array[amt])
       on conflict (pid) do update set buys = holdem.session.buys || amt, name = excluded.name;
     end if;
+    update holdem.session set last_req = left(a->>'req', 60) where pid = my;
 
   elsif t = 'away' then
     if p.seat is null then raise exception 'You aren''t at the table.'; end if;
@@ -781,6 +784,8 @@ begin
   elsif t = 'iam' then
     if p.seat is not null then raise exception 'Leave your seat before changing player.'; end if;
     if not exists (select 1 from poker.players where id = a->>'pid') then raise exception 'Player not found.'; end if;
+    -- the host can't step into someone else's seat, which would show their cards
+    if a->>'pid' is distinct from g.host_pid and exists (select 1 from holdem.session where pid = a->>'pid') then raise exception 'They''re already in this game on their own link. Pick yourself, or use that link instead.'; end if;
     update holdem.game set host_pid = a->>'pid' where true;
   elsif t = 'start' then
     if (select count(*) from holdem.seats where stack > 0 and not away and not leaving) < 2 then raise exception 'You need at least two players with chips.'; end if;
