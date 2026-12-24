@@ -41,8 +41,8 @@ async function send(a) {
 
 /* ---------- table ---------- */
 // Nine places clockwise from the bottom, as x/y % of the felt: seat, bet, dealer button
-const WIDE = [[50, 85], [23, 82], [8, 58], [12, 28], [33, 12], [67, 12], [88, 28], [92, 58], [77, 82]];
-const TALL = [[50, 87], [15, 81], [14, 61], [14, 26], [31, 9], [69, 9], [86, 26], [86, 61], [85, 81]];
+const WIDE = [[50, 84], [24, 83], [8, 60], [11, 28], [33, 13], [67, 13], [89, 28], [92, 60], [76, 83]];
+const TALL = [[50, 87], [15, 81], [14, 62], [14, 27], [31, 9], [69, 9], [86, 27], [86, 62], [85, 81]];
 const tall = () => { const f = $('#felt'); return f.clientWidth < 760; };
 const seatOf = n => S.seats.find(s => s.seat === n), mine = () => S.seats.find(s => s.pid === S.me.pid && s.seat === S.me.seat);
 const inPlay = () => !['idle', 'done'].includes(S.game.phase);

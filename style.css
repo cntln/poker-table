@@ -55,3 +55,18 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-bottom:1p
 @media(max-width:760px){header{padding:6px 10px}#bar{min-height:158px}#info{font-size:13px}nav{margin-left:0;width:100%;overflow-x:auto}nav>*{flex:none}.mv{min-width:0;flex:1 1 90px;padding:0 8px}.row{width:100%}}
 @media(max-height:560px){#bar{min-height:0;padding:6px 12px}.mv{min-height:46px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* sizes follow the space available, so cards stay in proportion to the table */
+#felt{max-width:1180px;--cb:clamp(64px,min(8.4cqw,15cqh),112px);--ch:clamp(48px,min(5.6cqw,10cqh),76px);--cm:clamp(66px,min(8cqw,14cqh),104px)}
+#oval{inset:19% 14% 20%}
+#mid{width:auto;max-width:64%;top:46%}.board{gap:8px;min-height:calc(var(--cb)*1.42)}
+#mid .c{--w:var(--cb)}.hole{height:calc(var(--ch)*1.2);margin-bottom:-6px}.hole .c{--w:var(--ch)}
+.me .hole{height:calc(var(--cm)*1.22);margin-bottom:-6px}.me .hole .c{--w:var(--cm)}
+.hole .c+.c{margin-left:calc(var(--ch)*-.12)}
+.seat{width:clamp(138px,15cqw,172px)}.plate .nm{font-size:16px}.plate .st{font-size:20px}.tag{font-size:14px}.pot{font-size:28px}.msg{font-size:17px}.bet{font-size:17px;padding:3px 12px}
+.mv{min-height:72px;min-width:180px;font-size:23px;border-radius:16px}
+#bar .sm,#bar .amt,#bar .row>button:not(.mv){min-height:54px;font-size:17px;padding:0 20px;border-radius:14px}
+#bar .amt{width:124px;font-size:19px}#bar input[type=range]{height:40px;width:min(320px,44vw)}.made{font-size:18px}.hint{font-size:16px}#bar{min-height:172px}
+@container (max-width:760px){#oval{inset:12% 11% 14%}#mid{max-width:none;top:43%}.msg{max-width:54cqw;font-size:14px}.board{gap:4px}.seat{width:98px}.plate .nm{font-size:13px}.plate .st{font-size:16px}.pot{font-size:20px}.bet{font-size:14px;padding:1px 8px}.tag{font-size:13px}
+#mid .c{--w:min(13.4cqw,62px)}.board{min-height:0}.hole{--ch:min(10.4cqw,46px)}.me .hole{--cm:min(15.5cqw,66px)}}
+@media(max-width:760px){.mv{min-width:0;min-height:64px;font-size:19px}#bar{min-height:204px;padding:8px 10px}#bar .sm,#bar .row>button:not(.mv){min-height:48px;font-size:16px;padding:0 13px}#bar .amt{width:96px;min-height:48px;padding:0 10px}#bar input[type=range]{height:32px;width:50vw}}
+@media(max-height:620px){#bar{min-height:0;padding:6px 12px}.mv{min-height:54px}#bar .sm,#bar .amt,#bar .row>button:not(.mv){min-height:44px}}
