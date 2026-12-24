@@ -201,11 +201,11 @@ main{position:relative}#felt{max-width:1500px}#oval{inset:17% 11% 18%}#mid{left:
 /* the table: padded leather rail, brass trim, felt with a woven texture and a betting line */
 :root{--rail1:#292a30;--rail2:#101114;--trim:#c79f58}[data-theme=purple]{--rail1:#353041;--rail2:#15121c}[data-theme=black]{--rail1:#4a4b50;--rail2:#1b1b1e;--trim:#b9bcc6}
 main{background:radial-gradient(ellipse at 50% 42%,#1d1f26 0,#0d0e11 48%,#050506 82%)}
-#oval{--rw:clamp(17px,2.5cqw,38px);inset:14.5% 9.5% 15.5%;border:0;background:url(leather.png),linear-gradient(178deg,var(--rail1),var(--rail2) 62%,#0c0c0f);
+#oval{--rw:clamp(17px,2.5cqw,38px);inset:14.5% 9.5% 15.5%;border:0;background:url(leather.png?2),linear-gradient(178deg,var(--rail1),var(--rail2) 62%,#0c0c0f);
  box-shadow:inset 0 2px 2px rgba(255,255,255,.28),inset 0 7px 14px rgba(255,255,255,.10),inset 0 -10px 16px rgba(0,0,0,.65),0 0 0 1px color-mix(in srgb,var(--trim) 60%,#000),0 34px 70px 6px rgba(0,0,0,.85)}
 #oval i{position:absolute;border-radius:999px;font-style:normal;pointer-events:none}
 #oval .stitch{inset:calc(var(--rw)*.42);border:1px dashed rgba(255,255,255,.13);filter:drop-shadow(0 1px 0 rgba(0,0,0,.8))}
-#oval .cloth{inset:var(--rw);background:url(felt.png),radial-gradient(ellipse at 50% 38%,color-mix(in srgb,var(--f1) 82%,#fff 9%),var(--f1) 34%,var(--f2) 92%);box-shadow:0 0 0 1px color-mix(in srgb,var(--trim) 60%,#000),0 0 12px 4px rgba(0,0,0,.65),inset 0 10px 34px rgba(0,0,0,.6),inset 0 0 90px rgba(0,0,0,.45)}
+#oval .cloth{inset:var(--rw);background:url(felt.png?2),radial-gradient(ellipse at 50% 38%,color-mix(in srgb,var(--f1) 82%,#fff 9%),var(--f1) 34%,var(--f2) 92%);box-shadow:0 0 0 1px color-mix(in srgb,var(--trim) 60%,#000),0 0 12px 4px rgba(0,0,0,.65),inset 0 10px 34px rgba(0,0,0,.6),inset 0 0 90px rgba(0,0,0,.45)}
 #oval .line{inset:calc(var(--rw) + clamp(26px,6.4cqw,96px)) calc(var(--rw) + clamp(26px,7cqw,120px));border:1.5px solid color-mix(in srgb,var(--trim) 38%,transparent)}
 #oval .crest{left:50%;top:73%;transform:translate(-50%,-50%);border-radius:0;display:grid;justify-items:center;font:400 34px/1 serif;color:var(--trim);opacity:.34;white-space:nowrap}#oval .crest b{font:600 13px Outfit,sans-serif;letter-spacing:.34em;text-transform:uppercase;margin:4px -.34em 0 0}
 #felt:has(.used,.sqmsg,#mid.two,.bet) .crest{opacity:0}
