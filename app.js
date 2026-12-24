@@ -33,8 +33,9 @@ let pref = { ...DEF }; try { const p = JSON.parse(store('tablePrefs') || '{}'); 
 function applyPrefs() { const r = document.documentElement; for (const k of ['theme', 'back', 'deck', 'anim']) r.dataset[k] = pref[k]; r.style.setProperty('--cs', pref.size); }
 applyPrefs();
 
+// A request that hangs (a wifi blip) is dropped and tried again rather than freezing the table
 async function rpc(fn, args) {
-  const r = await fetch(`${CFG.url}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { apikey: CFG.key, 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
+  const r = await fetch(`${CFG.url}/rest/v1/rpc/${fn}`, { signal: AbortSignal.timeout ? AbortSignal.timeout(fn === 'table_poll' ? 5000 : 9000) : undefined, method: 'POST', headers: { apikey: CFG.key, 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
   const j = await r.json().catch(() => null);
   if (!r.ok) { const e = new Error((j && j.message) || 'That didn’t work.'); e.signin = j && j.code === '28000'; e.http = r.status; throw e; }
   return j;
@@ -43,14 +44,20 @@ function sync(t, warn) { $('#sync').textContent = t; $('#sync').className = warn
 let tT; function toast(m) { const t = $('#toast'); ($('#dlg').open ? $('#dlg') : document.body).append(t); t.textContent = m; t.classList.add('on'); clearTimeout(tT); tT = setTimeout(() => t.classList.remove('on'), 4000); }
 function take(v) { if (!v || (S && v.rev < S.rev)) return; const wait = S ? events(S, v) : 0; S = v; skew = v.now - Date.now(); sndWait = wait; draw(); sndWait = 0; }
 function noLink(changed) { S = null; $('#felt').hidden = true; $('#bar').innerHTML = `<h2>${changed ? 'That link has changed' : 'Open your personal link first'}</h2><p class="hint">It’s the same link you use for the ledger. Open it once on this device, or ask the host for your current one.</p>`; sync('Not signed in', 1); }
+// Browsers slow a hidden tab's timers to as little as once a minute, which would miss your turn while you're in Discord. A worker's timer isn't slowed.
+let ticker = null, wakeUp = null;
+try { ticker = new Worker('tick.js'); ticker.onmessage = () => wakeUp?.(); ticker.onerror = () => { ticker = null; wakeUp?.(); }; } catch {}
+const rest = ms => new Promise(go => { wakeUp = go; if (ticker) ticker.postMessage(ms); else setTimeout(go, ms); });
+for (const ev of ['online', 'focus']) addEventListener(ev, () => wakeUp?.()); document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeUp?.(); });
 async function loop() {
   if (!KEY) return noLink(false);
   let wait = 1000;
   if (!busy) try { take(await rpc('table_poll', { k: KEY, seen: S ? S.rev : 0 })); fails = 0; sync('Live'); }
   catch (e) { if (e.signin) return noLink(true); if (++fails > 1) sync('Reconnecting…', 1); wait = Math.min(8000, 1000 * fails); }
   const g = S && S.game;
-  if (document.hidden && !(S && S.me.seat)) wait = 8000; else if (g && !g.running && g.phase === 'idle') wait = Math.max(wait, 2500);
-  setTimeout(loop, wait);
+  // quickest while a hand is on and you're in the game; slower when nothing can happen
+  if (fails) wait = Math.min(8000, 1000 * fails); else if (document.hidden && !(S && S.me.seat)) wait = 8000; else if (g && !g.running && g.phase === 'idle') wait = 2500; else if (g && S.me.seat && g.phase !== 'idle') wait = 450;
+  await rest(wait); loop();
 }
 async function send(a) {
   if (busy) return false; busy = true; bar();

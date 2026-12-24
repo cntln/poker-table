@@ -93,6 +93,10 @@ alter table holdem.seats add column if not exists vpip boolean not null default 
   add column if not exists chance boolean not null default false, add column if not exists three boolean not null default false;
 alter table holdem.game add column if not exists pf_raises int not null default 0;
 revoke all on holdem.stats, holdem.track from public, anon, authenticated;
+-- these few rows change constantly, so tidy up after them often to stay quick all night
+alter table holdem.game set (fillfactor = 50, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 200);
+alter table holdem.seats set (fillfactor = 50, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 200);
+alter table holdem.session set (autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 200);
 alter table holdem.game enable row level security;
 alter table holdem.seats enable row level security;
 alter table holdem.session enable row level security;
