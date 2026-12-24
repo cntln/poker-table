@@ -306,6 +306,8 @@ begin
 end $$;
 drop trigger if exists table_guard on poker.players;
 create trigger table_guard before update of name or delete on poker.players for each row execute function holdem.guard_players();
+-- a game already being fed when this is run is locked too
+update poker.nights set locked = true where status = 'live' and not locked and id = (select night from holdem.game where link);
 
 -- Copies buy-ins into tonight's ledger game, starting one if there isn't one. For anyone who has sat at the table, the table's
 -- list of buy-ins replaces the ledger's, so nothing is counted twice. A problem here never stops the poker: it's tried again next time.
