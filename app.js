@@ -21,7 +21,7 @@ const OPTS = {
   back: ['Card backs', [['match', 'Automatic'], ['blue', 'Blue', '#3b7bff'], ['red', 'Red', '#d9485a'], ['black', 'Black', '#3a3c45']]],
   deck: ['Suit colours', [['two', 'Red and black'], ['four', 'Four colours']]],
   vol: ['Sound', [['0', 'Off'], ['.4', 'Quiet'], ['1', 'Normal'], ['2', 'Loud']]],
-  pack: ['Sound theme', [['casino', 'Casino'], ['arcade', 'Arcade'], ['soft', 'Soft']]],
+  pack: ['Which sounds', [['casino', 'All of them'], ['min', 'Only the important ones']]],
   hand: ['Show what I have', [['on', 'On'], ['off', 'Off']]],
   anim: ['Animations', [['on', 'On'], ['off', 'Off']]],
 };
@@ -119,47 +119,23 @@ function clock() {
 }
 setInterval(clock, 250);
 addEventListener('resize', () => S && draw());
-// [frequency, start, length] in Hz and seconds
-function play(notes, vol = .12, type = 'sine') {
-  vol *= +pref.vol; if (!vol) return;
-  try {
-    actx ??= new AudioContext(); if (actx.state === 'suspended') actx.resume();
-    for (const [f, at, len] of notes) { const o = actx.createOscillator(), v = actx.createGain(), t = actx.currentTime + at; o.type = type; o.frequency.value = f; v.gain.setValueAtTime(.0001, t); v.gain.exponentialRampToValueAtTime(vol, t + .008); v.gain.exponentialRampToValueAtTime(.001, t + len); o.connect(v).connect(actx.destination); o.start(t); o.stop(t + len + .02); }
-  } catch {}
+// Real recordings of chips, cards and a knock on wood (see sounds/LICENSE.txt). Lists are takes to choose between, so repeats don't sound identical
+const TAKES = { check: ['check1', 'check2'], call: ['chip1', 'chip2', 'chip3'], raise: ['raise1', 'raise2', 'raise3'], allin: ['allin1'], fold: ['fold1', 'fold2'], deal: ['deal1', 'deal2'], flip: ['flip1', 'flip2'],
+  buy: ['buy1'], bomb: ['bomb'], squid: ['squid'], turn: ['turn'], low: ['low'], win: ['pot'], other: ['pot'] };
+const LOUD = { other: .5 }, QUIET = ['deal', 'flip', 'fold', 'other', 'buy', 'call', 'raise'];
+const clips = {}, lastTake = {}; let spare = false;
+// Only the window you used last makes sound, so two open tabs can't play everything twice
+const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('table-sound') : null, claim = () => { spare = false; tabs?.postMessage(1); };
+if (tabs) tabs.onmessage = () => { spare = true; };
+function wake() { try { actx ??= new AudioContext(); if (actx.state === 'suspended') actx.resume(); Object.values(TAKES).flat().forEach(clip); } catch {} }
+const clip = n => clips[n] ??= fetch(`sounds/${n}.mp3`).then(r => r.arrayBuffer()).then(b => actx.decodeAudioData(b)).catch(() => { delete clips[n]; });
+addEventListener('pointerdown', () => { claim(); wake(); }); addEventListener('keydown', () => { claim(); wake(); }); addEventListener('focus', claim);
+async function sfx(n, d = 0, test) {
+  const vol = +pref.vol * (LOUD[n] || 1);
+  if (!vol || !actx || (!test && (spare || (pref.pack === 'min' && QUIET.includes(n))))) return;
+  const due = actx.currentTime + d, set = TAKES[n], k = set.length > 1 ? (lastTake[n] = ((lastTake[n] ?? -1) + 1 + Math.floor(Math.random() * (set.length - 1))) % set.length) : 0, b = await clip(set[k]);
+  if (!b || actx.state !== 'running') return; const s = actx.createBufferSource(), v = actx.createGain(); s.buffer = b; s.playbackRate.value = n === 'turn' || n === 'low' ? 1 : .97 + Math.random() * .06; v.gain.value = vol; s.connect(v).connect(actx.destination); s.start(Math.max(due, actx.currentTime));
 }
-addEventListener('pointerdown', () => { if (actx && actx.state === 'suspended') actx.resume(); });
-// Real-ish samples made from ringing tones that die away fast. Each: [frequency, seconds to fade, loudness]
-const SMP = {
-  chip: [.09, [[2650, .012, .5], [4180, .016, 1], [5730, .011, .7], [7400, .007, .45]], .0012, .35],
-  knock: [.22, [[118, .045, 1], [196, .034, .8], [342, .018, .45], [610, .008, .3]], .003, .3],
-  flick: [.09, null, .02, .5], thud: [.9, [[48, .28, 1], [71, .2, .7], [110, .09, .4]], .05, .5],
-};
-function sample(n) {
-  const [len, rings, nf, nl] = SMP[n], b = actx.createBuffer(1, Math.ceil(len * actx.sampleRate), actx.sampleRate), d = b.getChannelData(0); let lp = 0, top = 0;
-  for (let i = 0; i < d.length; i++) { const t = i / actx.sampleRate; let v = 0; if (rings) for (const [f, k, a] of rings) v += a * Math.sin(2 * Math.PI * f * t) * Math.exp(-t / k); const w = Math.random() * 2 - 1; lp += (w - lp) * .45; v += (rings ? w : lp * Math.min(1, t / .012)) * nl * Math.exp(-t / nf) * (rings ? 1 : 2); d[i] = v; top = Math.max(top, Math.abs(v)); }
-  for (let i = 0; i < d.length; i++) d[i] /= top; return b;
-}
-const kept = {};
-function hit(n, at = 0, vol = .3, rate = 1) {
-  vol *= +pref.vol * (pref.pack === 'soft' ? .5 : 1); if (!vol) return;
-  try { actx ??= new AudioContext(); if (actx.state === 'suspended') actx.resume(); const s = actx.createBufferSource(), v = actx.createGain(); s.buffer = kept[n] ??= sample(n); s.playbackRate.value = rate; v.gain.value = vol; s.connect(v).connect(actx.destination); s.start(actx.currentTime + at); } catch {}
-}
-// Chips landing on chips: uneven gaps, each a little different
-function chips(n, d, vol = .2) { let t = d; for (let i = 0; i < n; i++) { hit('chip', t, vol * (.6 + Math.random() * .4), .88 + Math.random() * .26); t += .034 + Math.random() * .038; } }
-const bell = (f, d, v, len = .5) => { play([[f, d, len]], v); play([[f * 2.01, d, len * .5]], v * .25); };
-const TABLE = {
-  tap: d => hit('chip', d, .08), fold: d => hit('flick', d, .16, .7), check: d => hit('knock', d, .55), call: d => chips(2, d, .2), raise: d => chips(7, d, .24), allin: d => chips(15, d, .26),
-  deal: d => { hit('flick', d, .1, 1.1); hit('flick', d + .11, .1, 1.2); }, flip: d => hit('flick', d, .14), buy: d => chips(5, d, .2), bomb: d => hit('thud', d, .6), squid: d => bell(311, d, .07, .8),
-  turn: d => bell(659, d, .06), low: d => bell(880, d, .09, .35), win: d => { chips(10, d, .18); bell(523, d + .1, .05, .8); bell(659, d + .1, .04, .8); bell(784, d + .1, .04, .9); }, other: d => chips(6, d, .12),
-};
-const blip = (f, len = .07, v = .035) => d => play([[f, d, len]], v, 'square');
-const SFX = {
-  casino: TABLE, soft: { ...TABLE, turn: d => bell(523, d, .035), low: d => bell(698, d, .05, .4), win: d => { chips(8, d, .18); bell(523, d + .1, .03, .8); }, squid: d => bell(294, d, .04, .8) },
-  arcade: { tap: blip(700, .03, .02), fold: blip(220, .12), check: blip(150, .06, .06), call: blip(523), raise: d => play([[523, d, .05], [784, d + .05, .09]], .035, 'square'), allin: d => play([0, 1, 2, 3, 4].map(i => [262 * 2 ** (i / 3), d + i * .06, .07]), .04, 'square'),
-    deal: blip(900, .03, .02), flip: blip(1100, .03, .025), buy: blip(988, .2, .03), bomb: d => play([0, 1, 2, 3].map(i => [700 - i * 160, d + i * .07, .07]), .04, 'square'), squid: d => play([[330, d, .15], [262, d + .16, .3]], .035, 'square'), turn: blip(880, .12, .03), low: blip(1200, .1, .04),
-    win: d => play([[523, d, .09], [659, d + .1, .09], [784, d + .2, .09], [1047, d + .3, .3]], .04, 'square'), other: blip(392, .15, .025) },
-};
-const sfx = (n, d = 0) => SFX[pref.pack][n](d);
 // Works out what has happened since the last update, for the sounds and the buy-in chips
 const buyFx = {}, flash = {};
 // a buy-in chip stays for 10 seconds or until the next hand, whichever is longer
@@ -173,8 +149,8 @@ function events(a, b) {
   if (gb.no > ga.no && gb.phase !== 'done') out.push(gb.bomb ? 'bomb' : 'deal');
   if (gb.phase === 'done' && gb.result.squid && !(ga.no === gb.no && ga.phase === 'done')) setTimeout(() => sfx('squid'), 1500);
   if (same && gb.board.length > ga.board.length) out.push('flip');
-  const heard = [...new Set(out)].slice(0, 3); heard.forEach((n, i) => sfx(n, i * .3));
-  return heard.length * .3;
+  const heard = [...new Set(out)].slice(0, 3); heard.forEach((n, i) => sfx(n, i * .28));
+  return heard.length * .28;
 }
 const five = c => { const r = c.map(x => (x >> 2) + 2).sort((a, b) => b - a), g = {}; r.forEach(x => g[x] = (g[x] || 0) + 1); const e = Object.entries(g).map(([k, v]) => [v, +k]).sort((a, b) => b[0] - a[0] || b[1] - a[1]), sh = e.map(x => x[0]).join(''), fl = c.every(x => x % 4 === c[0] % 4), st = e.length < 5 ? 0 : r[0] - r[4] === 4 ? r[0] : r.join() === '14,5,4,3,2' ? 5 : 0, k = e.map(x => x[1]);
   return st && fl ? [8, st] : sh === '41' ? [7, ...k] : sh === '32' ? [6, ...k] : fl ? [5, ...k] : st ? [4, st] : [{ 311: 3, 221: 2, 2111: 1 }[sh] || 0, ...k]; };
@@ -288,7 +264,7 @@ function setRaise(v, from) {
 }
 function move(m) {
   const g = S.game; if (!S.me.seat || busy) return;
-  if (g.turn !== S.me.seat) { if (!canPlan()) return; plan = plan && plan.m === m ? null : { m, key: `${g.no}${g.phase}`, bet: g.cur_bet, amt: raise }; if (plan) sfx('tap'); return bar(); }
+  if (g.turn !== S.me.seat) { if (!canPlan()) return; plan = plan && plan.m === m ? null : { m, key: `${g.no}${g.phase}`, bet: g.cur_bet, amt: raise }; return bar(); }
   if (Date.now() < guard) return; plan = null;
   // a typed amount below the minimum is raised to it, so check the button shows what will be bet
   send({ type: m, no: g.no, phase: g.phase, ...(m === 'raise' ? { amt: raise } : {}), ...(m === 'call' ? { to: g.cur_bet } : {}) });
@@ -318,7 +294,7 @@ const usual = () => S.room == null ? S.game.buy_in : Math.min(S.game.buy_in, S.r
 const VIEWS = {
   sit: () => S.back > 0 ? `<h2>Welcome back</h2><form data-f="sit"><p>You left with <b>${usd(S.back)}</b>. Sit down and you’ll have it back on your stack. It isn’t a new buy-in.</p><div class="close"><button class="pri">Sit down with ${usd(S.back)}</button></div></form>` : `<h2>Take seat ${ask}</h2><form data-f="sit"><p class="mut">Practice chips only. Nothing here touches the ledger unless the host sends it.</p>${most()}<label>Buy-in<input id="fAmt" inputmode="decimal" value="${(usual() / 100).toFixed(2)}"></label><div class="close"><button class="pri">Sit down</button></div></form>`,
   buy: () => S.room != null && S.room < S.game.bb ? '<h2>Add chips</h2><p>You already have as much as the biggest stack, so you can’t add any more right now.</p>' : `<h2>Add chips</h2><form data-f="add"><p class="mut">${inPlay() && mine()?.in_hand ? 'You’re in a hand, so these arrive when it ends.' : 'These go straight on your stack.'}</p>${most()}<label>Amount<input id="fAmt" inputmode="decimal" value="${(usual() / 100).toFixed(2)}"></label><div class="close"><button class="pri">Add chips</button></div></form>`,
-  prefs: () => `<h2>Settings</h2><p class="mut">These only change your own screen, and are remembered on this device.</p>${Object.entries(OPTS).map(([k, [t, os]]) => `<fieldset class="opt"><legend>${t}</legend><div class="ch">${os.map(([v, l, c]) => `<button data-set="${k}" data-v="${v}" aria-pressed="${pref[k] === v}">${c ? `<span class="sw" style="background:${c}"></span>` : ''}${l}</button>`).join('')}</div></fieldset>`).join('')}<p class="mut">Shortcuts on your turn: scroll to change your bet (hold Shift for bigger steps), <b>C</b> to check or call, <b>F</b> to fold.</p><button data-set="reset">Reset to default</button>`,
+  prefs: () => `<h2>Settings</h2><p class="mut">These only change your own screen, and are remembered on this device.</p>${Object.entries(OPTS).map(([k, [t, os]]) => `<fieldset class="opt"><legend>${t}</legend><div class="ch">${os.map(([v, l, c]) => `<button data-set="${k}" data-v="${v}" aria-pressed="${pref[k] === v}">${c ? `<span class="sw" style="background:${c}"></span>` : ''}${l}</button>`).join('')}</div></fieldset>`).join('')}<p class="mut">Shortcuts on your turn: scroll to change your bet (hold Shift for bigger steps), <b>C</b> to check or call, <b>F</b> to fold.</p><div class="opt"><b>Listen</b><div class="ch" style="margin-top:8px">${[['check', 'Check'], ['call', 'Call'], ['raise', 'Raise'], ['allin', 'All in'], ['fold', 'Fold'], ['deal', 'Deal'], ['turn', 'Your turn'], ['low', 'Low time'], ['win', 'Win'], ['buy', 'Buy-in']].map(([n, l]) => `<button data-hear="${n}">${l}</button>`).join('')}</div></div><button data-set="reset">Reset to default</button>`,
   leave: () => `<h2>Leave the table?</h2><p>${mine()?.in_hand && inPlay() ? 'You’ll fold at your next turn if there’s a bet, then leave with what’s left. Sit down again any time tonight and you’ll get it back.' : 'Your chips are kept for you. Sit down again any time tonight and you’ll get the same amount back.'}</p><div class="row"><button class="danger" data-d="leave">Leave</button></div>`,
   scores: () => { const r = [...S.session].sort((a, b) => (b.now - b.bought) - (a.now - a.bought)), sum = k => r.reduce((a, x) => a + x[k], 0), n = r.reduce((a, x) => a + x.buys.length, 0);
     return `<h2>Scores</h2>${r.length ? `<table class="scores"><tr><th>Player</th><th>Bought in</th><th>Has now</th><th>Up or down</th></tr>${r.map(x => { const d = x.now - x.bought; return `<tr><td><button class="lnk" data-graph="${esc(x.pid)}" aria-expanded="${open === x.pid}">${esc(x.name)}</button></td><td class="n">${usd(x.bought)}</td><td class="n">${usd(x.now)}</td><td class="n ${d > 0 ? 'up' : d < 0 ? 'dn' : ''}">${d > 0 ? '+' : ''}${usd(d)}</td></tr><tr class="br"><td colspan="4"><div class="buys n">${x.buys.map(b => `<span>${usd(b)}</span>`).join('')}</div></td></tr>${open === x.pid ? `<tr><td colspan="4">${graph(x.pid)}</td></tr>` : ''}`; }).join('')}<tr class="tot"><td>Total <span class="mut">${n} buy-in${n === 1 ? '' : 's'}</span></td><td class="n">${usd(sum('bought'))}</td><td class="n">${usd(sum('now'))}</td><td class="n">${sum('now') === sum('bought') ? '✓ Adds up' : usd(sum('now') - sum('bought'))}</td></tr></table><p class="mut" style="margin-top:12px">Each chip under a name is one buy-in. Tap a name for their graph. Bets in the current hand count as yours until it ends.</p>` : '<p class="mut">Nobody has bought in yet.</p>'}`; },
@@ -347,11 +323,12 @@ function openDlg(n, redraw) {
 const shut = () => $('#dlg').close(); $('#dlg').addEventListener('close', () => { document.body.append($('#toast')); dlg = null; ask = null; });
 $('#dlg').addEventListener('click', async e => {
   if (e.target.id === 'dlg') return shut(); const b = e.target.closest('button'); if (!b || b.disabled) return;
+  if (b.dataset.hear) return void sfx(b.dataset.hear, 0, true);
   if (b.dataset.set) {
     const k = b.dataset.set, v = b.dataset.v, at = $('#dlg').scrollTop;
     if (k === 'reset') pref = { ...DEF, vol: '1' }; else pref[k] = v;
     store('tablePrefs', JSON.stringify({ ...pref, v: 2 })); applyPrefs(); if (S) draw(); openDlg('prefs'); $('#dlg').scrollTop = at;
-    (k === 'reset' ? $('[data-set=reset]') : $(`[data-set="${k}"][data-v="${v}"]`))?.focus({ preventScroll: true }); if (k === 'vol') sfx('turn'); if (k === 'pack') { sfx('check'); sfx('call', .5); sfx('raise', 1); } return;
+    (k === 'reset' ? $('[data-set=reset]') : $(`[data-set="${k}"][data-v="${v}"]`))?.focus({ preventScroll: true }); if (k === 'vol') sfx('turn'); if (k === 'pack') sfx('raise', 0, true); return;
   }
   if (b.dataset.link) {
     const p = S.roster.find(x => x.id === b.dataset.link), url = `${location.origin}${location.pathname}?k=${encodeURIComponent(p.key)}`;
