@@ -232,3 +232,11 @@ main{background:radial-gradient(ellipse at 50% 42%,#1d1f26 0,#0d0e11 48%,#050506
 @container (max-width:760px){.won:not(.me) .has{display:block}.seat:not(.me) .has{font-size:11.5px;line-height:1.1}}
 
 #oval,#fx{will-change:transform}
+
+/* win chance, run it twice, time bank, recap */
+.pct{position:absolute;left:50%;top:-6px;transform:translate(-50%,-60%);z-index:4;background:#0b0b0d;border:2px solid #6a6c77;color:#fff;font:800 19px Outfit,sans-serif;border-radius:99px;padding:1px 13px;box-shadow:0 5px 14px rgba(0,0,0,.6)}.pct.lead{background:var(--ok);border-color:#8ff0bd;color:#04150d}
+.boom.twice{background:#6f4bd8}.ritbar .mv.once{background:#3a3b45;color:#fff}#bar.ritbar .hint{text-align:left}
+#bar .ttlrow .tbank{background:#2f2a18;border-color:var(--hi);color:var(--hi);font-weight:700;padding:0 12px;white-space:nowrap}.ttlrow{gap:10px}.ttlrow b{flex:1}
+.rcl,.pays{list-style:none;margin:16px 0;padding:0;display:grid;gap:10px}.rcl li{display:flex;gap:12px;font-size:16px}.rcl li>span{font-size:22px;line-height:1.2}.rcl b{display:block;font-size:14px;color:var(--mut)}.pays li{display:flex;justify-content:space-between;background:#212127;border-radius:12px;padding:10px 14px}.btnlink{display:inline-flex;align-items:center;min-height:46px;padding:0 16px;border-radius:12px;border:1px solid #45464f;color:var(--ink);text-decoration:none;font-weight:600}
+@container (max-width:760px){.pct{font-size:15px;padding:0 9px}}
+.seat:has(.gap){z-index:0}[data-seat].seat{z-index:2}
