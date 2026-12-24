@@ -42,6 +42,14 @@ alter table holdem.game
   add column if not exists squid_each boolean not null default false, -- that much to each player, rather than shared between them
   add column if not exists marks text[] not null default '{}',        -- who still has a marker
   add column if not exists squid_in text[] not null default '{}';     -- everyone in this round
+alter table holdem.game
+  add column if not exists up_mins int not null default 0,            -- the blinds go up this often; 0 = never
+  add column if not exists up_how text not null default 'double',     -- double, half (half as much again) or alert (only remind everyone)
+  add column if not exists up_at timestamptz,
+  add column if not exists link boolean not null default true,        -- buy-ins go straight into the ledger
+  add column if not exists sent_night text,                           -- the last ledger game results were sent to
+  add column if not exists watch_key text not null default replace(gen_random_uuid()::text, '-', ''),   -- the spectators' link
+  add column if not exists base int[];                                -- the blinds before any rise, put back when the table is cleared
 insert into holdem.game default values on conflict do nothing;
 
 create table if not exists holdem.seats (
@@ -65,6 +73,13 @@ create table if not exists holdem.hands (
   no int primary key, t timestamptz not null default clock_timestamp(),
   board int[] not null, seats jsonb not null, result jsonb not null
 );
+alter table holdem.session add column if not exists sent int[];       -- the buy-ins the ledger already has
+do $$ begin
+  if not exists (select 1 from information_schema.columns where table_schema = 'holdem' and table_name = 'game' and column_name = 'night') then
+    alter table holdem.game add column night text;                       -- the ledger game this session feeds; 'skip' = leave the ledger alone
+    update holdem.game set night = 'skip' where exists (select 1 from holdem.session);   -- a session from before linking stays out until the table is cleared
+  end if;
+end $$;
 alter table holdem.hands add column if not exists board2 int[] not null default '{}';
 -- what each player had after every hand: {pid: [chips, bought in]}
 create table if not exists holdem.track (no int primary key, t timestamptz not null default clock_timestamp(), s jsonb not null);
@@ -169,6 +184,13 @@ create or replace function holdem.put(s int, amt int) returns void language sql 
   update holdem.seats set bet = bet + least(amt, stack), total = total + least(amt, stack), stack = stack - least(amt, stack) where seat = s
 $$;
 
+-- The next blinds up. Half again is rounded to a tidy 10 cents.
+create or replace function holdem.next_blinds(sb int, bb int, how text) returns int[] language sql immutable set search_path = '' as $$
+  select case when how = 'double' and bb <= 500000 then array[sb * 2, bb * 2]
+    when how = 'half' and bb <= 500000 then (select array[greatest(1, round(n * sb::numeric / bb))::int, n] from (select case when bb >= 20 then (round(bb * 1.5 / 10) * 10)::int else ceil(bb * 1.5)::int end n) q)
+    else array[sb, bb] end
+$$;
+
 create or replace function holdem.start_hand() returns boolean language plpgsql volatile set search_path = '' as $$
 declare g holdem.game; ok int[]; d int[]; b int; s1 int; s2 int; o int; n int; boom boolean;
 begin
@@ -176,6 +198,13 @@ begin
   ok := array(select seat from holdem.seats where stack > 0 and not away and not leaving order by seat);
   n := cardinality(ok);
   if n < 2 then return false; end if;
+  if g.up_mins > 0 and (g.up_at is null or g.up_at <= clock_timestamp()) then
+    if g.up_at is not null and g.up_how <> 'alert' then
+      update holdem.game set base = coalesce(base, array[g.sb, g.bb]), sb = (holdem.next_blinds(g.sb, g.bb, g.up_how))[1], bb = (holdem.next_blinds(g.sb, g.bb, g.up_how))[2] where true;
+    end if;
+    update holdem.game set up_at = clock_timestamp() + make_interval(mins => g.up_mins) where true;
+    select * into g from holdem.game;
+  end if;
   d := holdem.shuffled();
   b := holdem.after(coalesce(g.button, holdem.rnd(9) + 1), ok);
   if n = 2 then s1 := b; else s1 := holdem.after(b, ok); end if;  -- heads up, the dealer is the small blind
@@ -203,6 +232,54 @@ begin
     cur_bet = g.bb, min_raise = g.bb, bomb = false, board = '{}', board2 = '{}', deck = d[2 * n + 1:], result = null, next_at = null where true;
   perform holdem.advance(s2);
   return true;
+end $$;
+
+-- Copies buy-ins into tonight's ledger game, starting one if there isn't one. For anyone who has sat at the table, the table's
+-- list of buy-ins replaces the ledger's, so nothing is counted twice. A problem here never stops the poker: it's tried again next time.
+create or replace function holdem.sync() returns void language plpgsql volatile set search_path = '' as $$
+declare g holdem.game; n poker.nights; e poker.entries; r record; arr numeric[];
+begin
+  select * into g from holdem.game;
+  if not g.link or g.night = 'skip' or not exists (select 1 from holdem.session where buys is distinct from sent) then return; end if;
+  perform 1 from poker.config for update;
+  if g.night is not null then
+    select * into n from poker.nights where id = g.night;
+    if n.status = 'done' then return; end if;                         -- already saved: leave it alone
+    if n.id is null then                                              -- discarded in the ledger: start again
+      update holdem.game set night = null where true; update holdem.session set sent = null where true; g.night := null;
+    end if;
+  end if;
+  if g.night is null then
+    select * into n from poker.nights where status = 'live';
+    if n.id is not null then                                          -- never write over a game that is being cashed out
+      if n.id = g.sent_night or exists (select 1 from poker.entries where night_id = n.id and out is not null) then return; end if;
+    else
+      insert into poker.nights (date, status, rate, buy_in, mode, banker)
+        select (now() at time zone 'Europe/London')::date, 'live', c.rate, g.buy_in / 100.0, c.mode, coalesce((select x.name from holdem.session x where x.name = c.banker), '') from poker.config c
+        returning * into n;
+      insert into poker.log (night_id, text) values (n.id, 'Started from the poker table');
+    end if;
+    update holdem.game set night = n.id where true;
+  end if;
+  for r in select * from holdem.session where buys is distinct from sent order by ord loop
+    arr := array(select b / 100.0 from unnest(r.buys) with ordinality q(b, o) order by o);
+    select * into e from poker.entries where night_id = n.id and pid = r.pid;
+    if e.id is null then
+      if cardinality(arr) > 0 then
+        insert into poker.entries (night_id, pid, name, buys) values (n.id, r.pid, r.name, arr);
+        insert into poker.log (night_id, text) values (n.id, r.name || ' bought in for ' || poker.chips((select sum(b) from unnest(arr) b)) || ' at the poker table');
+      end if;
+    elsif e.buys is distinct from arr then
+      update poker.entries set buys = arr where id = e.id;
+      insert into poker.log (night_id, text) values (n.id, case
+        when r.sent is not null and cardinality(r.buys) > cardinality(r.sent) then r.name || ' added ' || poker.chips((select sum(b) from unnest(arr[cardinality(r.sent) + 1:]) b)) || ' at the poker table'
+        when r.sent is not null then 'A buy-in for ' || r.name || ' was undone at the poker table'
+        else r.name || ' is now ' || poker.chips((select coalesce(sum(b), 0) from unnest(arr) b)) || ' in, from the poker table (was ' || poker.chips((select coalesce(sum(b), 0) from unnest(e.buys) b)) || ')' end);
+    end if;
+    update holdem.session set sent = buys where pid = r.pid;
+  end loop;
+  update poker.config set rev = rev + 1 where true;
+exception when others then raise warning 'ledger link: %', sqlerrm;
 end $$;
 
 -- Squid game: win any pot and your marker goes. The last one holding a marker pays. True if someone just paid.
@@ -300,6 +377,7 @@ begin
     from holdem.seats where in_hand
   on conflict (no) do nothing;
   delete from holdem.hands where no <= g.hand_no - 200;
+  perform holdem.sync();
   insert into holdem.track (no, s)
     select g.hand_no, jsonb_object_agg(x.pid, jsonb_build_array(x.cashed + coalesce(s.stack + s.pending, 0), (select coalesce(sum(b), 0) from unnest(x.buys) b)))
     from holdem.session x left join holdem.seats s on s.pid = x.pid
@@ -404,6 +482,11 @@ begin
   return false;
 end $$;
 
+-- A player, the host, or someone with the spectators' link
+create or replace function holdem.who(k text) returns jsonb language sql stable set search_path = '' as $$
+  select coalesce(poker.who(k), (select jsonb_build_object('role', 'watch') from holdem.game where watch_key = k))
+$$;
+
 -- Match the stack: the most this player can add now. Null means no limit. The usual buy-in is always allowed.
 create or replace function holdem.room(p text) returns int language sql stable set search_path = '' as $$
   select case when g.match and big.b > 0 then greatest(0, greatest(big.b, g.buy_in) - coalesce(own.b, 0)) end
@@ -421,13 +504,13 @@ begin
   select * into p from holdem.seats where pid = my;
   return jsonb_build_object(
     'rev', g.rev, 'now', (extract(epoch from clock_timestamp()) * 1000)::bigint,
-    'me', jsonb_build_object('host', host, 'pid', my, 'seat', p.seat, 'name', coalesce(p.name, (select name from poker.players where id = my))),
+    'me', jsonb_build_object('watch', me->>'role' = 'watch', 'host', host, 'pid', my, 'seat', p.seat, 'name', coalesce(p.name, (select name from poker.players where id = my))),
     'hand', case when p.in_hand and not p.folded and cardinality(g.board) >= 3 then holdem.hand_name(holdem.score(p.cards || g.board)) end,
     'hand2', case when g.bomb and p.in_hand and not p.folded and cardinality(g.board2) >= 3 then holdem.hand_name(holdem.score(p.cards || g.board2)) end,
     'room', holdem.room(my), 
     'can_raise', g.turn = p.seat and not (p.moved and g.cur_bet - p.bet < g.min_raise) and p.bet + p.stack > g.cur_bet
       and exists (select 1 from holdem.seats where in_hand and not folded and seat <> p.seat and stack > 0),
-    'game', jsonb_build_object('sb', g.sb, 'bb', g.bb, 'buy_in', g.buy_in, 'cap', g.cap, 'turn_secs', g.turn_secs, 'running', g.running, 'no', g.hand_no,
+    'game', jsonb_build_object('up_mins', g.up_mins, 'up_how', g.up_how, 'up_at', (extract(epoch from g.up_at) * 1000)::bigint, 'up_next', holdem.next_blinds(g.sb, g.bb, g.up_how)) || jsonb_build_object('sb', g.sb, 'bb', g.bb, 'buy_in', g.buy_in, 'cap', g.cap, 'turn_secs', g.turn_secs, 'running', g.running, 'no', g.hand_no,
       'phase', g.phase, 'runout', g.runout, 'button', g.button, 'turn', g.turn, 'cur_bet', g.cur_bet, 'min_raise', g.min_raise, 'board', g.board,
       'deadline', (extract(epoch from g.deadline) * 1000)::bigint, 'result', g.result, 'acts', g.acts,
       'started', (extract(epoch from g.started) * 1000)::bigint, 'bomb', g.bomb, 'bomb_next', g.bomb_next, 'bomb_pct', g.bomb_pct, 'bomb_ante', g.bomb_ante, 'board2', g.board2,
@@ -441,14 +524,17 @@ begin
         'now', x.cashed + coalesce((select s.stack + s.pending + case when g.phase in ('idle', 'done') then 0 else s.total end from holdem.seats s where s.pid = x.pid), 0)) order by x.ord)
       from holdem.session x), '[]'),
     'roster', case when host then (select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'key', key) order by created) from poker.players) end,
-    'ledger_live', case when host then exists (select 1 from poker.nights where status = 'live') end,
+    'link', g.link and g.night is distinct from 'skip', 'link_on', g.link,
+    'linked', case when g.night is not null and g.night <> 'skip' then (select status from poker.nights where id = g.night) end,
+    'watch_key', case when host then g.watch_key end,
+    'ledger_live', case when host then exists (select 1 from poker.nights where status = 'live' and id is distinct from g.night) end,
     'hands', coalesce((select jsonb_agg(jsonb_build_object('no', h.no, 'board', h.board, 'board2', h.board2, 'seats', h.seats, 'result', h.result) order by h.no desc)
       from (select * from holdem.hands order by no desc limit 12) h), '[]'));
 end $$;
 
 /* ---------- what the site calls ---------- */
 create or replace function public.table_poll(k text, seen bigint default 0) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
-declare me jsonb := poker.who(k); g holdem.game;
+declare me jsonb := holdem.who(k); g holdem.game;
 begin
   if me is null then raise exception 'Open your personal link to sign in.' using errcode = '28000'; end if;
   select * into g from holdem.game;
@@ -464,9 +550,10 @@ end $$;
 
 create or replace function public.table_act(k text, a jsonb) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
-  me jsonb := poker.who(k); t text := a->>'type'; host boolean; my text; g holdem.game; p holdem.seats; amt int; nm text; nid text; r record; prior int; back int := 0;
+  me jsonb := holdem.who(k); t text := a->>'type'; host boolean; my text; g holdem.game; p holdem.seats; amt int; nm text; nid text; r record; prior int; back int := 0;
 begin
   if me is null then raise exception 'Open your personal link to sign in.' using errcode = '28000'; end if;
+  if me->>'role' = 'watch' then raise exception 'You''re watching. Ask the host for your own link to play.'; end if;
   host := me->>'role' = 'admin';
   select * into g from holdem.game for update;                    -- one change at a time
   my := case when host then g.host_pid else me->>'pid' end;
@@ -538,6 +625,13 @@ begin
     if g.phase = 'idle' then perform holdem.start_hand(); end if;
   elsif t = 'pause' then update holdem.game set running = false where true;
   elsif t = 'bomb' then update holdem.game set bomb_next = coalesce((a->>'on')::boolean, true) where true;
+  elsif t = 'link' then                                           -- turning it on also brings in what's already on the table
+    update holdem.game set link = (a->>'on')::boolean, night = case when night = 'skip' then null else night end where true;
+  elsif t = 'watch_link' then update holdem.game set watch_key = replace(gen_random_uuid()::text, '-', '') where true;
+  elsif t = 'blinds' then
+    if (a->>'mins')::int not between 0 and 600 or a->>'how' not in ('double', 'half', 'alert') then raise exception 'Pick from 1 to 600 minutes, or 0 to turn it off.'; end if;
+    update holdem.game set up_mins = (a->>'mins')::int, up_how = a->>'how',
+      up_at = case when (a->>'mins')::int > 0 and started is not null then clock_timestamp() + make_interval(mins => (a->>'mins')::int) end where true;
   elsif t = 'extras' then
     if (a->>'bomb_pct')::int not between 0 and 100 or (a->>'bomb_ante')::int not between 1 and 100 then raise exception 'Bomb pots: the chance goes from 0 to 100%%, and the ante from 1 to 100 big blinds.'; end if;
     if (a->>'squid_bb')::int not between 1 and 500 then raise exception 'Squid game: pick from 1 to 500 big blinds.'; end if;
@@ -547,6 +641,7 @@ begin
     if (a->>'sb')::int < 1 or (a->>'bb')::int < (a->>'sb')::int or (a->>'bb')::int > 1000000 then raise exception 'Check the blinds.'; end if;
     if (a->>'buy_in')::int < (a->>'bb')::int or (a->>'cap')::int < 0 or (a->>'turn_secs')::int not between 10 and 300 then raise exception 'Check the settings.'; end if;
     if g.phase not in ('idle', 'done') and ((a->>'sb')::int <> g.sb or (a->>'bb')::int <> g.bb) then raise exception 'Change the blinds between hands. Pause the game first.'; end if;
+    if (a->>'sb')::int <> g.sb or (a->>'bb')::int <> g.bb then update holdem.game set base = null where true; end if;
     update holdem.game set sb = (a->>'sb')::int, bb = (a->>'bb')::int, buy_in = (a->>'buy_in')::int, cap = (a->>'cap')::int, turn_secs = (a->>'turn_secs')::int, match = coalesce((a->>'match')::boolean, match) where true;
   elsif t in ('kick', 'sitout') then
     select * into p from holdem.seats where pid = a->>'pid';
@@ -576,22 +671,34 @@ begin
     update holdem.session x set cashed = cashed + s.stack from holdem.seats s where s.pid = x.pid;
     if t = 'to_ledger' then
       if not exists (select 1 from holdem.session where cardinality(buys) > 0) then raise exception 'Nobody has bought in.'; end if;
-      if exists (select 1 from poker.nights where status = 'live') then raise exception 'The ledger already has a game running. Save or discard it there first.'; end if;
+      if g.night is not null and exists (select 1 from poker.nights where id = g.night and status = 'done') then raise exception 'That game has already been saved in the ledger. Reopen it there, or clear the table.'; end if;
+      if exists (select 1 from poker.nights where status = 'live' and id is distinct from g.night) then raise exception 'The ledger already has a game running. Save or discard it there first.'; end if;
       if (select sum(cashed - (select coalesce(sum(b), 0) from unnest(buys) b)) from holdem.session) <> 0 then raise exception 'The chips don''t balance, so nothing was sent.'; end if;
-      insert into poker.nights (date, status, rate, buy_in, mode, banker)
+      select id into nid from poker.nights where id = g.night;
+      if nid is null then insert into poker.nights (date, status, rate, buy_in, mode, banker)
         select (now() at time zone 'Europe/London')::date, 'live', c.rate, g.buy_in / 100.0, c.mode,
           coalesce((select x.name from holdem.session x where x.name = c.banker), '') from poker.config c returning id into nid;
+      else delete from poker.entries where night_id = nid and pid in (select pid from holdem.session); end if;
       insert into poker.entries (night_id, pid, name, buys, out, ord)
         select nid, x.pid, x.name, array(select b / 100.0 from unnest(x.buys) with ordinality q(b, o) order by o), x.cashed / 100.0, row_number() over (order by x.ord)
         from holdem.session x where cardinality(x.buys) > 0;
-      insert into poker.log (night_id, text) values (nid, 'Sent over from the poker table');
+      insert into poker.log (night_id, text) values (nid, 'Final stacks sent over from the poker table');
+      update holdem.game set sent_night = nid where true;
       update poker.config set rev = rev + 1 where true;
     end if;
+    if t = 'clear' and exists (select 1 from poker.nights where id = g.night and status = 'live') then   -- a cleared game leaves nothing behind in the ledger
+      delete from poker.entries where night_id = g.night and pid in (select pid from holdem.session where sent is not null);
+      if exists (select 1 from poker.entries where night_id = g.night) then insert into poker.log (night_id, text) values (g.night, 'The poker table was cleared, so its buy-ins were removed');
+      else delete from poker.nights where id = g.night; end if;
+      update poker.config set rev = rev + 1 where true;
+    end if;
+    update holdem.game set night = null where true;
     delete from holdem.seats where true; delete from holdem.session where true; delete from holdem.hands where true; delete from holdem.track where true;
-    update holdem.game set started = null, marks = '{}', squid_in = '{}', bomb_next = false, running = false, button = null, hand_no = 0 where true;
+    update holdem.game set sb = coalesce(base[1], sb), bb = coalesce(base[2], bb), base = null, up_at = null, started = null, marks = '{}', squid_in = '{}', bomb_next = false, running = false, button = null, hand_no = 0 where true;
   else raise exception 'Unknown action.';
   end if;
 
+  perform holdem.sync();
   update holdem.game set rev = rev + 1 where true;
   return holdem.view(me);
 end $$;
@@ -599,7 +706,7 @@ end $$;
 -- everyone's chips after each hand, for the graphs
 create or replace function public.table_track(k text) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 begin
-  if poker.who(k) is null then raise exception 'Open your personal link to sign in.' using errcode = '28000'; end if;
+  if holdem.who(k) is null then raise exception 'Open your personal link to sign in.' using errcode = '28000'; end if;
   return coalesce((select jsonb_agg(jsonb_build_object('no', no, 't', (extract(epoch from t) * 1000)::bigint, 's', s) order by no) from holdem.track), '[]');
 end $$;
 
