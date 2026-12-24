@@ -37,7 +37,7 @@ applyPrefs();
 async function rpc(fn, args) {
   const r = await fetch(`${CFG.url}/rest/v1/rpc/${fn}`, { signal: AbortSignal.timeout ? AbortSignal.timeout(fn === 'table_poll' ? 5000 : 9000) : undefined, method: 'POST', headers: { apikey: CFG.key, 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
   const j = await r.json().catch(() => null);
-  if (!r.ok) { const e = new Error((j && j.message) || 'That didn’t work.'); e.signin = j && j.code === '28000'; e.http = r.status; throw e; }
+  if (!r.ok) { const e = new Error(j && ['P0001', '28000'].includes(j.code) ? j.message : 'That didn’t work. Check what you typed and try again.'); e.signin = j && j.code === '28000'; e.http = r.status; throw e; }
   return j;
 }
 function sync(t, warn) { $('#sync').textContent = t; $('#sync').className = warn ? 'warn' : ''; }
@@ -73,7 +73,7 @@ const SHORT = [[50, 86], [24, 84], [8, 45], [8, 20], [28, 12], [50, 11], [72, 12
 const TALL = [[50, 84], [15, 84], [14, 61], [14, 27], [31, 12], [69, 12], [86, 27], [86, 61], [85, 84]];
 // Nobody at the bottom to make room for, so everything is even
 const WATCH = [[50, 82], [27, 82], [9, 62], [10, 33], [31, 12], [69, 12], [90, 33], [91, 62], [73, 82]];
-const tall = () => { const f = $('#felt'); return f.clientWidth < 760; };
+const tall = () => { const f = $('#felt'); return f.clientWidth < 760 && f.clientHeight > f.clientWidth * .8; };
 const seatOf = n => S.seats.find(s => s.seat === n), mine = () => S.seats.find(s => s.pid === S.me.pid && s.seat === S.me.seat);
 const inPlay = () => !['idle', 'done'].includes(S.game.phase);
 function draw() {
@@ -327,9 +327,14 @@ function settle(rs, mode, banker) {
   while (i < D.length && j < C.length) { const a = Math.min(D[i].a, C[j].a); out.push({ from: D[i].n, to: C[j].n, amt: a }); D[i].a -= a; C[j].a -= a; if (!D[i].a) i++; if (!C[j].a) j++; }
   return out;
 }
+// Changing chips into pounds can leave a stray penny or two. The biggest amounts take it, so what's owed always matches what's won
+function even(rs) {
+  let d = rs.reduce((a, r) => a + r.p, 0); const by = [...rs].sort((a, b) => Math.abs(b.p) - Math.abs(a.p) || (a.name < b.name ? -1 : 1));
+  for (let i = 0; d && by.length; i = (i + 1) % by.length) { const s = Math.sign(d); by[i].p -= s; d -= s; } return rs;
+}
 function digest(r) {
   if (r.digest) return r.digest; const nm = Object.fromEntries(r.session.map(x => [x.pid, x.name])), store = {}, won = {}; let big = null, beat = null;
-  const rs = r.session.map(x => ({ name: x.name, p: Math.round(x.now * r.rate) - Math.round(x.bought * r.rate) })).sort((a, b) => b.p - a.p);
+  const rs = r.session.map(x => ({ name: x.name, p: Math.round(x.now * r.rate) - Math.round(x.bought * r.rate) })); even(rs).sort((a, b) => b.p - a.p);
   for (const h of r.hands) {
     const pot = h.result.pots.reduce((a, p) => a + p.amt, 0); if (!big || pot > big.pot) big = { pot, h };
     for (const w of new Set(h.result.wins.map(w => w.name))) won[w] = (won[w] || 0) + 1;
@@ -345,7 +350,7 @@ function digest(r) {
 }
 const headline = d => [`${d.hands} hand${d.hands === 1 ? '' : 's'}`, d.time, `${gbp(d.pot)} bought in`].filter(Boolean).join(' · ');
 function recapText(r) {
-  const d = digest(r), md = s => s.replace(/([\\*_~|>`])/g, '\\$1'), n = x => x.name.replace(/`/g, "'").slice(0, 18), w = Math.max(4, ...d.rs.map(x => n(x).length)), code = '```';
+  const d = digest(r), md = s => s.replace(/([\\*_~|>`])/g, '\\$1').replace(/@/g, '@\u200b'), n = x => x.name.replace(/`/g, "'").slice(0, 18), w = Math.max(4, ...d.rs.map(x => n(x).length)), code = '```';
   return [`**♠ Poker night · ${d.date}**`, headline(d), code, ...d.rs.map(x => n(x).padEnd(w + 2) + sgn(x.p).padStart(9)), code, ...d.L.map(([i, t, x]) => `${i} **${t}:** ${md(x)}`), '', ...(d.pays.length ? ['**Settle up**', ...d.pays.map(p => `${md(p.from)} → ${md(p.to)}  **${gbp(p.amt)}**`)] : ['Everyone broke even. Nothing to pay.'])].join('\n');
 }
 function recapHTML() {
@@ -500,9 +505,11 @@ $('#dlg').addEventListener('click', async e => {
   const ok = await send(d === 'cohost' ? { type: 'cohost', on: b.dataset.on === '1', pid: b.dataset.pid || $('#coPick').value } : d === 'link' ? { type: 'link', on: !S.link_on } : d === 'bomb' ? { type: 'bomb', on: !S.game.bomb_next } : { type: d, pid: b.dataset.pid }); if (!ok) return;
   if (d === 'to_ledger') { toast('Sent to the ledger.'); showRecap(); } else if (d === 'leave' || d === 'clear') shut(); else toast(d === 'bomb' ? (S.game.bomb_next ? 'The next hand is a bomb pot.' : 'Bomb pot cancelled.') : d === 'link' ? (S.link ? 'Linked to the ledger.' : 'The ledger link is off.') : d === 'watch_link' ? 'New spectator link made. The old one has stopped working.' : 'Done.');
 });
+// One ticket per buy-in window: if the reply gets lost and you press again, the server knows it's the same buy-in
+const ticket = f => f.dataset.req ??= Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 $('#dlg').addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target.dataset.f, v = id => cents($(id).value), num = id => parseInt($(id).value, 10);
-  const a = f === 'sit' ? { type: 'sit', seat: ask, amt: $('#fAmt') ? v('#fAmt') : 0 } : f === 'add' ? { type: 'add', amt: v('#fAmt') } : f === 'blinds' ? { type: 'blinds', mins: num('#uMins'), how: $('#uHow').value } : f === 'extras' ? { type: 'extras', bomb_pct: num('#xPct'), bomb_ante: num('#xAnte'), squid: $('#xSq').value === '1', squid_bb: num('#xBb'), squid_each: $('#xEach').value === '1' } : { type: 'config', sb: v('#cSb'), bb: v('#cBb'), buy_in: v('#cBuy'), cap: v('#cCap'), turn_secs: parseInt($('#cSec').value, 10), match: $('#cMatch').value === '1', bank_n: num('#cBank'), rit: $('#cRit').value === '1' };
+  const a = f === 'sit' ? { type: 'sit', seat: ask, amt: $('#fAmt') ? v('#fAmt') : 0, req: ticket(e.target) } : f === 'add' ? { type: 'add', amt: v('#fAmt'), req: ticket(e.target) } : f === 'blinds' ? { type: 'blinds', mins: num('#uMins'), how: $('#uHow').value } : f === 'extras' ? { type: 'extras', bomb_pct: num('#xPct'), bomb_ante: num('#xAnte'), squid: $('#xSq').value === '1', squid_bb: num('#xBb'), squid_each: $('#xEach').value === '1' } : { type: 'config', sb: v('#cSb'), bb: v('#cBb'), buy_in: v('#cBuy'), cap: v('#cCap'), turn_secs: parseInt($('#cSec').value, 10), match: $('#cMatch').value === '1', bank_n: num('#cBank'), rit: $('#cRit').value === '1' };
   if (Object.values(a).some(x => x == null || Number.isNaN(x))) return toast('Fill in every box.');
   if (await send(a)) { shut(); if (f === 'config' || f === 'extras' || f === 'blinds') toast('Settings saved.'); }
 });

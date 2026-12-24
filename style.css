@@ -242,3 +242,17 @@ main{background:radial-gradient(ellipse at 50% 42%,#1d1f26 0,#0d0e11 48%,#050506
 .seat:has(.gap){z-index:0}[data-seat].seat{z-index:2}
 
 .tag.lost{background:#ffc247;border-color:#ffc247;color:#1d1400;font-weight:800;animation:lost 1.4s ease-in-out infinite}@keyframes lost{50%{opacity:.55}}
+
+/* long names never push the money out of view */
+.scores{table-layout:fixed;width:100%}.scores th:first-child{width:38%}.scores .lnk{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+/* a phone held sideways: table on the left, controls in their own column */
+@media(max-height:480px) and (orientation:landscape){
+ header{padding-top:4px!important;padding-bottom:4px!important;flex-wrap:nowrap;gap:6px 8px}header::after{display:none}nav button,nav a{min-height:32px!important;font-size:12px;padding:0 9px!important;flex:none}.ttl{flex-basis:auto}.ttl h1,h1{font-size:16px!important}
+ main{display:grid!important;grid-template-columns:minmax(0,1fr) 276px;grid-template-rows:auto minmax(0,1fr);gap:0 6px;min-height:0;overflow:hidden}
+ #felt{grid-column:1;grid-row:1/3;min-height:0!important;height:auto;width:100%;--cs:.62!important}
+ #util{grid-column:2;grid-row:1;position:static;width:auto;display:flex;gap:4px;margin:4px 6px 4px 0}#util button{flex:1;min-height:32px;font-size:12px;padding:0 3px}
+ #bar,#bar.mine,#bar.ask,#bar.idle{grid-column:2;grid-row:2;position:static;width:auto!important;max-width:none;align-self:end;margin:0 6px 6px 0;padding:7px 9px;gap:5px;border-radius:14px;min-height:0}
+ #bar .ttlrow{min-height:26px;font-size:13px}.ttlrow b,#bar.wait .ttlrow b{font-size:15px}#bar .ttlrow .tbank{min-height:28px;font-size:12px;padding:0 8px}#bar .size input[type=range]{height:28px}#bar .size .amt{min-height:32px;width:84px}.pre button{min-height:32px;font-size:13px}#bar .mv,#bar.wait .mv{min-height:48px;font-size:15px}.mv small{font-size:13px}
+ .plate{min-width:0;padding:3px 7px}.nm{font-size:11.5px}.plate .n{font-size:13px}#mid{top:46%}#mid .msg,#mid .msg.win{font-size:13px}.gap,.empty{font-size:11px}#tip{max-height:calc(100vh - 16px)}
+}
+@media(max-height:480px) and (orientation:landscape){.seat.me{margin-top:-17px}.plate .st,.plate .nm{line-height:1.2}.me .has{line-height:1.1;font-size:12px}#util button{white-space:nowrap}#info{display:none}}
