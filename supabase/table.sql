@@ -142,7 +142,7 @@ $$;
 create or replace function holdem.set_turn(s int) returns void language sql volatile set search_path = '' as $$
   update holdem.game g set turn = s, deadline = clock_timestamp() + case
     when (select away or leaving from holdem.seats where seat = s) then interval '1 second'
-    else make_interval(secs => g.turn_secs) end
+    else make_interval(secs => g.turn_secs) end where true
 $$;
 
 create or replace function holdem.put(s int, amt int) returns void language sql volatile set search_path = '' as $$
@@ -160,7 +160,7 @@ begin
   b := holdem.after(coalesce(g.button, holdem.rnd(9) + 1), ok);
   if n = 2 then s1 := b; else s1 := holdem.after(b, ok); end if;  -- heads up, the dealer is the small blind
   s2 := holdem.after(s1, ok);
-  update holdem.seats set in_hand = (seat = any(ok)), folded = false, bet = 0, total = 0, acted = false, moved = false, cards = '{}', shown = false, last = null;
+  update holdem.seats set in_hand = (seat = any(ok)), folded = false, bet = 0, total = 0, acted = false, moved = false, cards = '{}', shown = false, last = null where true;
   o := b;
   for i in 1..n loop
     o := holdem.after(o, ok);
@@ -168,7 +168,7 @@ begin
   end loop;
   perform holdem.put(s1, g.sb); perform holdem.put(s2, g.bb);
   update holdem.game set phase = 'preflop', runout = false, hand_no = hand_no + 1, button = b, sb_seat = s1, bb_seat = s2,
-    cur_bet = g.bb, min_raise = g.bb, board = '{}', deck = d[2 * n + 1:], result = null, next_at = null;
+    cur_bet = g.bb, min_raise = g.bb, board = '{}', deck = d[2 * n + 1:], result = null, next_at = null where true;
   perform holdem.advance(s2);
   return true;
 end $$;
@@ -217,7 +217,7 @@ begin
     result = jsonb_build_object('showdown', live > 1, 'pots', pots, 'wins', (
       select coalesce(jsonb_agg(jsonb_build_object('seat', s.seat, 'name', s.name, 'amt', (x.value #>> '{}')::int,
         'hand', case when live > 1 then holdem.hand_name((sc ->> x.key)::int) end) order by (x.value #>> '{}')::int desc), '[]')
-      from jsonb_each(wins) x join holdem.seats s on s.seat = x.key::int));
+      from jsonb_each(wins) x join holdem.seats s on s.seat = x.key::int)) where true;
   insert into holdem.hands (no, board, seats, result)
     select g.hand_no, g.board, jsonb_agg(jsonb_build_object('seat', seat, 'name', name, 'in', total, 'stack', stack, 'folded', folded,
       'cards', case when shown then to_jsonb(cards) end) order by seat), (select result from holdem.game)
@@ -235,7 +235,7 @@ begin
   update holdem.seats set bet = 0, acted = false, moved = false, last = case when folded or stack = 0 then last end where in_hand;
   -- a card is burned before each street, as at a real table
   update holdem.game set board = g.board || g.deck[2:n + 1], deck = g.deck[n + 2:], cur_bet = 0, min_raise = g.bb, turn = null, deadline = null,
-    phase = case g.phase when 'preflop' then 'flop' when 'flop' then 'turn' else 'river' end;
+    phase = case g.phase when 'preflop' then 'flop' when 'flop' then 'turn' else 'river' end where true;
   perform holdem.advance(g.button);
 end $$;
 
@@ -256,7 +256,7 @@ begin
   if can > 1 then perform holdem.next_street(); return; end if;
   if g.phase = 'river' then perform holdem.finish(); return; end if;
   update holdem.seats set shown = true where in_hand and not folded;
-  update holdem.game set runout = true, turn = null, deadline = null, next_at = clock_timestamp() + interval '1.5 seconds';
+  update holdem.game set runout = true, turn = null, deadline = null, next_at = clock_timestamp() + interval '1.5 seconds' where true;
 end $$;
 
 create or replace function holdem.move(s int, t text, amt int) returns void language plpgsql volatile set search_path = '' as $$
@@ -286,7 +286,7 @@ begin
     perform holdem.put(s, amt - p.bet);
     update holdem.seats set acted = (seat = s) where in_hand and not folded;
     update holdem.seats set moved = true, last = case when stack = 0 then 'All in' when g.cur_bet = 0 then 'Bet' else 'Raise' end where seat = s;
-    update holdem.game set cur_bet = amt, min_raise = case when full_raise then amt - g.cur_bet else g.min_raise end;
+    update holdem.game set cur_bet = amt, min_raise = case when full_raise then amt - g.cur_bet else g.min_raise end where true;
   else raise exception 'Unknown move.';
   end if;
   perform holdem.advance(s);
@@ -295,10 +295,10 @@ end $$;
 -- Between hands: add rebuys that were waiting and let leavers go
 create or replace function holdem.tidy() returns void language plpgsql volatile set search_path = '' as $$
 begin
-  update holdem.seats set stack = stack + pending, pending = 0, in_hand = false, folded = false, bet = 0, total = 0, cards = '{}', shown = false, last = null;
+  update holdem.seats set stack = stack + pending, pending = 0, in_hand = false, folded = false, bet = 0, total = 0, cards = '{}', shown = false, last = null where true;
   update holdem.session x set cashed = cashed + s.stack from holdem.seats s where s.pid = x.pid and s.leaving;
   delete from holdem.seats where leaving;
-  update holdem.game set phase = 'idle', board = '{}', result = null, next_at = null, turn = null, sb_seat = null, bb_seat = null;
+  update holdem.game set phase = 'idle', board = '{}', result = null, next_at = null, turn = null, sb_seat = null, bb_seat = null where true;
 end $$;
 
 -- Whatever is due: a player out of time, the next all-in card, or the next hand. The caller holds the lock on holdem.game.
@@ -359,7 +359,7 @@ begin
   if (g.turn is not null and g.deadline < clock_timestamp()) or ((g.runout or g.phase = 'done') and g.next_at < clock_timestamp())
      or (g.phase = 'idle' and g.running and (select count(*) from holdem.seats where stack > 0 and not away and not leaving) > 1) then
     perform 1 from holdem.game for update;
-    if holdem.tick() then update holdem.game set rev = rev + 1; end if;
+    if holdem.tick() then update holdem.game set rev = rev + 1 where true; end if;
     select * into g from holdem.game;
   end if;
   if g.rev = seen then return null; end if;
@@ -426,17 +426,17 @@ begin
   elsif t = 'iam' then
     if p.seat is not null then raise exception 'Leave your seat before changing player.'; end if;
     if not exists (select 1 from poker.players where id = a->>'pid') then raise exception 'Player not found.'; end if;
-    update holdem.game set host_pid = a->>'pid';
+    update holdem.game set host_pid = a->>'pid' where true;
   elsif t = 'start' then
     if (select count(*) from holdem.seats where stack > 0 and not away and not leaving) < 2 then raise exception 'You need at least two players with chips.'; end if;
-    update holdem.game set running = true;
+    update holdem.game set running = true where true;
     if g.phase = 'idle' then perform holdem.start_hand(); end if;
-  elsif t = 'pause' then update holdem.game set running = false;
+  elsif t = 'pause' then update holdem.game set running = false where true;
   elsif t = 'config' then
     if (a->>'sb')::int < 1 or (a->>'bb')::int < (a->>'sb')::int or (a->>'bb')::int > 1000000 then raise exception 'Check the blinds.'; end if;
     if (a->>'buy_in')::int < (a->>'bb')::int or (a->>'cap')::int < 0 or (a->>'turn_secs')::int not between 10 and 300 then raise exception 'Check the settings.'; end if;
     if g.phase not in ('idle', 'done') and ((a->>'sb')::int <> g.sb or (a->>'bb')::int <> g.bb) then raise exception 'Change the blinds between hands. Pause the game first.'; end if;
-    update holdem.game set sb = (a->>'sb')::int, bb = (a->>'bb')::int, buy_in = (a->>'buy_in')::int, cap = (a->>'cap')::int, turn_secs = (a->>'turn_secs')::int;
+    update holdem.game set sb = (a->>'sb')::int, bb = (a->>'bb')::int, buy_in = (a->>'buy_in')::int, cap = (a->>'cap')::int, turn_secs = (a->>'turn_secs')::int where true;
   elsif t in ('kick', 'sitout') then
     select * into p from holdem.seats where pid = a->>'pid';
     if p.seat is null then raise exception 'They aren''t at the table.'; end if;
@@ -474,14 +474,14 @@ begin
         select nid, x.pid, x.name, array(select b / 100.0 from unnest(x.buys) with ordinality q(b, o) order by o), x.cashed / 100.0, row_number() over (order by x.ord)
         from holdem.session x where cardinality(x.buys) > 0;
       insert into poker.log (night_id, text) values (nid, 'Sent over from the poker table');
-      update poker.config set rev = rev + 1;
+      update poker.config set rev = rev + 1 where true;
     end if;
-    delete from holdem.seats; delete from holdem.session; delete from holdem.hands;
-    update holdem.game set running = false, button = null, hand_no = 0;
+    delete from holdem.seats where true; delete from holdem.session where true; delete from holdem.hands where true;
+    update holdem.game set running = false, button = null, hand_no = 0 where true;
   else raise exception 'Unknown action.';
   end if;
 
-  update holdem.game set rev = rev + 1;
+  update holdem.game set rev = rev + 1 where true;
   return holdem.view(me);
 end $$;
 
