@@ -85,6 +85,14 @@ alter table holdem.hands add column if not exists board2 int[] not null default 
 create table if not exists holdem.track (no int primary key, t timestamptz not null default clock_timestamp(), s jsonb not null);
 update holdem.game set started = (select min(t) from holdem.hands) where started is null;
 alter table holdem.track enable row level security;
+-- playing style before the flop. scope 'now' is this session; it joins 'all' when results are sent to the ledger
+create table if not exists holdem.stats (pid text not null, scope text not null, hands int not null default 0, vpip int not null default 0, pfr int not null default 0,
+  chances int not null default 0, threes int not null default 0, primary key (pid, scope));
+alter table holdem.stats enable row level security;
+alter table holdem.seats add column if not exists vpip boolean not null default false, add column if not exists pfr boolean not null default false,
+  add column if not exists chance boolean not null default false, add column if not exists three boolean not null default false;
+alter table holdem.game add column if not exists pf_raises int not null default 0;
+revoke all on holdem.stats, holdem.track from public, anon, authenticated;
 alter table holdem.game enable row level security;
 alter table holdem.seats enable row level security;
 alter table holdem.session enable row level security;
@@ -209,7 +217,9 @@ begin
   b := holdem.after(coalesce(g.button, holdem.rnd(9) + 1), ok);
   if n = 2 then s1 := b; else s1 := holdem.after(b, ok); end if;  -- heads up, the dealer is the small blind
   s2 := holdem.after(s1, ok);
-  update holdem.seats set in_hand = (seat = any(ok)), folded = false, bet = 0, total = 0, acted = false, moved = false, cards = '{}', shown = false, last = null where true;
+  update holdem.seats set in_hand = (seat = any(ok)), folded = false, bet = 0, total = 0, acted = false, moved = false, cards = '{}', shown = false, last = null,
+    vpip = false, pfr = false, chance = false, three = false where true;
+  update holdem.game set pf_raises = 0 where true;
   o := b;
   for i in 1..n loop
     o := holdem.after(o, ok);
@@ -363,12 +373,17 @@ begin
     if contested then pots := pots || jsonb_build_object('amt', amt, 'elig', to_jsonb(elig)); end if;
   end loop;
   update holdem.game set phase = 'done', turn = null, deadline = null, runout = false, deck = '{}',
-    next_at = clock_timestamp() + case when live > 1 then interval '7 seconds' else interval '3 seconds' end,
+    next_at = clock_timestamp() + case when live > 1 then interval '7 seconds' else interval '5 seconds' end,
     result = jsonb_build_object('showdown', live > 1, 'pots', pots, 'wins', (
       select coalesce(jsonb_agg(jsonb_build_object('seat', s.seat, 'pid', s.pid, 'name', s.name, 'amt', (x.value #>> '{}')::int,
         'board', case when nb = 2 then split_part(x.key, '.', 2)::int end,
         'hand', case when live > 1 then holdem.hand_name((sc ->> x.key)::int) end) order by split_part(x.key, '.', 2), (x.value #>> '{}')::int desc), '[]')
       from jsonb_each(wins) x join holdem.seats s on s.seat = split_part(x.key, '.', 1)::int)) where true;
+  if not g.bomb then
+    insert into holdem.stats as x (pid, scope, hands, vpip, pfr, chances, threes)
+      select pid, 'now', 1, vpip::int, pfr::int, chance::int, three::int from holdem.seats where in_hand
+      on conflict (pid, scope) do update set hands = x.hands + 1, vpip = x.vpip + excluded.vpip, pfr = x.pfr + excluded.pfr, chances = x.chances + excluded.chances, threes = x.threes + excluded.threes;
+  end if;
   paid := holdem.squid();
   if paid then update holdem.game set next_at = next_at + interval '4 seconds' where true; end if;
   insert into holdem.hands (no, board, board2, seats, result)
@@ -425,6 +440,11 @@ begin
   select * into p from holdem.seats where seat = s;
   if g.turn is distinct from s then raise exception 'It isn''t your turn.'; end if;
   call := least(greatest(g.cur_bet - p.bet, 0), p.stack);
+  if g.phase = 'preflop' then                                     -- a 3-bet chance is facing exactly one raise with chips left to raise again
+    update holdem.seats set chance = chance or (g.pf_raises = 1 and stack > call and exists (select 1 from holdem.seats o where o.in_hand and not o.folded and o.seat <> s and o.stack > 0)),
+      vpip = vpip or t in ('call', 'raise'), pfr = pfr or t = 'raise', three = three or (t = 'raise' and g.pf_raises = 1) where seat = s;
+    if t = 'raise' then update holdem.game set pf_raises = pf_raises + 1 where true; end if;
+  end if;
   if t = 'fold' then
     update holdem.seats set folded = true, acted = true, last = 'Fold' where seat = s;
   elsif t = 'check' then
@@ -523,6 +543,7 @@ begin
         -- chips in play count as still belonging to whoever bet them until the hand ends
         'now', x.cashed + coalesce((select s.stack + s.pending + case when g.phase in ('idle', 'done') then 0 else s.total end from holdem.seats s where s.pid = x.pid), 0)) order by x.ord)
       from holdem.session x), '[]'),
+    'stats', coalesce((select jsonb_object_agg(pid, q) from (select pid, jsonb_object_agg(scope, jsonb_build_array(hands, vpip, pfr, chances, threes)) q from holdem.stats group by pid) z), '{}'),
     'roster', case when host then (select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'key', key) order by created) from poker.players) end,
     'link', g.link and g.night is distinct from 'skip', 'link_on', g.link,
     'linked', case when g.night is not null and g.night <> 'skip' then (select status from poker.nights where id = g.night) end,
@@ -611,7 +632,10 @@ begin
 
   elsif t = 'show' then
     if g.phase <> 'done' or not coalesce(p.in_hand, false) then raise exception 'You can show your cards once the hand is over.'; end if;
+    if p.shown then raise exception 'Your cards are already showing.'; end if;
     update holdem.seats set shown = true where seat = p.seat;
+    update holdem.game set next_at = greatest(next_at, clock_timestamp() + interval '6 seconds') where true;   -- time for everyone to look
+    update holdem.hands h set seats = (select jsonb_agg(case when (e->>'seat')::int = p.seat then e || jsonb_build_object('cards', to_jsonb(p.cards)) else e end order by o) from jsonb_array_elements(h.seats) with ordinality q(e, o)) where h.no = g.hand_no;
 
   elsif not host then raise exception 'Only the host can do that.';
 
@@ -692,6 +716,11 @@ begin
       else delete from poker.nights where id = g.night; end if;
       update poker.config set rev = rev + 1 where true;
     end if;
+    if t = 'to_ledger' then
+      insert into holdem.stats as x (pid, scope, hands, vpip, pfr, chances, threes) select pid, 'all', hands, vpip, pfr, chances, threes from holdem.stats where scope = 'now'
+        on conflict (pid, scope) do update set hands = x.hands + excluded.hands, vpip = x.vpip + excluded.vpip, pfr = x.pfr + excluded.pfr, chances = x.chances + excluded.chances, threes = x.threes + excluded.threes;
+    end if;
+    delete from holdem.stats where scope = 'now';
     update holdem.game set night = null where true;
     delete from holdem.seats where true; delete from holdem.session where true; delete from holdem.hands where true; delete from holdem.track where true;
     update holdem.game set sb = coalesce(base[1], sb), bb = coalesce(base[2], bb), base = null, up_at = null, started = null, marks = '{}', squid_in = '{}', bomb_next = false, running = false, button = null, hand_no = 0 where true;
