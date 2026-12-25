@@ -382,15 +382,16 @@ function toss(e, from, to) {
 }
 
 /* ---------- chat ---------- */
-const talk = []; let mini = false, chatOn = false, unread = 0, peekT, fitSig = '';
+const talk = []; let small = store('chatSmall') === '1', mini = false, chatOn = false, unread = 0, peekT, fitSig = '';
 // The chat fills the corner between your seat's neighbours. Where there isn't room it folds into a button beside your other ones
 function chatFit() {
-  const el = $('#chat'), me = S.me, sig = [innerWidth, innerHeight, me.seat, !!me.mod, me.watch, pref.chat, chatOn, S.seats.length < 9].join(); if (sig === fitSig) return; fitSig = sig;
+  const el = $('#chat'), me = S.me, sig = [innerWidth, innerHeight, me.seat, !!me.mod, me.watch, pref.chat, chatOn, small, S.seats.length < 9].join(); if (sig === fitSig) return; fitSig = sig;
   const F = $('#felt').getBoundingClientRect(), C = [...document.querySelectorAll('#seats>.seat')].map(s => { const r = s.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.width]; }), mid = F.left + F.width / 2;
   const low = C.filter(c => c[1] > F.top + F.height * .7 && c[0] < mid - 60), W = Math.min(300, (low.length ? Math.min(...low.map(c => c[0] - c[2] / 2)) : mid) - 24), rows = me.watch ? 0 : me.seat ? 2 : me.mod ? 1 : 0;
   const side = C.filter(c => c[1] <= F.top + F.height * .7 && c[0] - c[2] / 2 < 14 + W), foot = 14 + rows * 46, H = Math.min(300, innerHeight - foot - 8 - Math.max(F.top, ...side.map(c => c[1] + 84)));
   mini = innerWidth < 761 || innerHeight < 481 || W < 140 || H < 110; document.body.classList.toggle('mini', mini);
-  document.body.style.setProperty('--lw', mini ? '' : W + 'px'); el.style.cssText = mini ? '' : `width:${W}px;height:${H}px;bottom:${foot}px`;
+  document.body.style.setProperty('--lw', mini ? '' : W + 'px'); el.style.cssText = mini ? '' : `width:${W}px;height:${small ? 98 : H}px;bottom:${foot}px`; el.classList.toggle('small', small && !mini);
+  const b = $('#chatMin'); b.textContent = small ? '▴' : '▾'; b.title = small ? 'Expand chat' : 'Minimise chat'; b.setAttribute('aria-label', b.title); b.setAttribute('aria-expanded', !small);
   el.hidden = pref.chat === 'off' || (mini && !chatOn); $('#chatForm').hidden = !me.pid; if (mini && chatOn) chatSit(); toEnd();
 }
 const toEnd = () => { const l = $('#chatLog'); l.scrollTop = l.scrollHeight; };
@@ -409,14 +410,17 @@ function said(r, first) {
   if (first || !mini || chatOn || pref.chat === 'off' || r.from === S.me.pid) return; unread++; bar();
   const p = $('#peek'); p.innerHTML = `<b>${esc(r.name)}</b> ${esc(r.m)}`; p.hidden = !!dlg; clearTimeout(peekT); peekT = setTimeout(() => { p.hidden = true; }, 4500);
 }
+// Minimised, it shows the last few lines and no typing box. It's remembered on this device
+function chatSmall(on) { small = on; store('chatSmall', on ? '1' : '0'); if (S) chatFit(); }
+$('#chatMin').onclick = () => { chatSmall(!small); $('#chatMin').blur(); };
 $('#peek').onclick = () => chatOpen(true); $('#chatX').onclick = () => chatOpen(false); $('#chatIn').addEventListener('focus', () => setTimeout(chatSit, 300)); $('#chatIn').addEventListener('blur', () => setTimeout(chatSit, 100));
 $('#chatForm').addEventListener('submit', async e => {
   e.preventDefault(); const i = $('#chatIn'), m = i.value.replace(/\s+/g, ' ').trim(); if (!m || !S || !S.me.pid) return; i.value = '';
   const r = { from: S.me.pid, name: S.me.name || 'You', m, tag: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), t: Date.now() + skew }; talk.push(r); chatDraw(); toEnd();
-  try { await rpc('table_chat', { k: KEY, a: { m, tag: r.tag } }); } catch (x) { r.bad = true; chatDraw(); toast(x.http ? x.message : 'Can’t reach the table. Your message wasn’t sent.'); if (!i.value) i.value = m; }
+  try { await rpc('table_chat', { k: KEY, a: { m, tag: r.tag } }); } catch (x) { if (/^Slow down/.test(x.message)) talk.splice(talk.indexOf(r), 1); else r.bad = true; chatDraw(); toast(x.http ? x.message : 'Can’t reach the table. Your message wasn’t sent.'); if (!i.value) i.value = m; }
 });
 // Enter jumps to the chat, Esc jumps back out
-addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === document.body && !dlg && S && S.me.pid && pref.chat === 'on') { e.preventDefault(); if (mini) chatOpen(true); $('#chatIn').focus(); } else if (e.key === 'Escape' && e.target.id === 'chatIn') { e.target.blur(); if (mini) chatOpen(false); } });
+addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === document.body && !dlg && S && S.me.pid && pref.chat === 'on') { e.preventDefault(); if (mini) chatOpen(true); else if (small) chatSmall(false); $('#chatIn').focus(); } else if (e.key === 'Escape' && e.target.id === 'chatIn') { e.target.blur(); if (mini) chatOpen(false); } });
 chatDraw();
 
 /* ---------- which hands beat which ---------- */

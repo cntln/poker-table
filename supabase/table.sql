@@ -953,7 +953,7 @@ end $$;
 
 -- Say something everyone can see. You need your own link, but not a seat, so people who are out can still talk
 create or replace function public.table_chat(k text, a jsonb) returns boolean language plpgsql volatile security definer set search_path = '' as $$
-declare me jsonb := holdem.who(k); my text; nm text; msg text := left(btrim(regexp_replace(coalesce(a->>'m', ''), '[[:cntrl:][:space:]]+', ' ', 'g')), 200);
+declare me jsonb := holdem.who(k); my text; nm text; ago timestamptz; msg text := left(btrim(regexp_replace(coalesce(a->>'m', ''), '[[:cntrl:][:space:]]+', ' ', 'g')), 200);
 begin
   if me is null then raise exception 'Open your personal link to sign in.' using errcode = '28000'; end if;
   my := case when me->>'role' = 'admin' then (select host_pid from holdem.game) when me->>'role' = 'watch' then null else me->>'pid' end;
@@ -962,7 +962,9 @@ begin
   if msg = '' then raise exception 'Type a message first.'; end if;
   perform pg_advisory_xact_lock(7301);
   if exists (select 1 from holdem.chat where pid = my and tag = left(a->>'tag', 40)) then return true; end if;     -- the same message sent twice
-  if (select count(*) from holdem.chat where pid = my and t > clock_timestamp() - interval '6 seconds') >= 8 then raise exception 'Slow down a little.'; end if;
+  -- five messages in any ten seconds, then you wait for the oldest of them to drop out
+  select t into ago from holdem.chat where pid = my order by id desc offset 4 limit 1;
+  if ago > clock_timestamp() - interval '10 seconds' then raise exception 'Slow down. You can send again in % s.', ceil(10 - extract(epoch from clock_timestamp() - ago))::int; end if;
   insert into holdem.chat (pid, name, m, tag) values (my, nm, msg, left(a->>'tag', 40));
   delete from holdem.chat where id not in (select id from holdem.chat order by id desc limit 200);
   return true;

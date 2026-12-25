@@ -319,3 +319,5 @@ body:not(.mini) #util{width:var(--lw,104px);grid-template-columns:1fr 1fr}
 .cap{max-width:min(40cqw,560px)}#mid.two:has(.cap) .c.hit{transform:none}@container (max-width:760px){.cap{max-width:58cqw}}
 @container (max-width:760px){#mid .cap.b1{order:-3}#mid:has(.cap) .potrow+.board{order:-2}#mid .cap.b2{order:-1}}
 @container (max-width:760px){#mid.two:has(.cap){top:42.5%}}
+#chatMin{position:absolute;right:5px;top:5px;z-index:1;width:28px;height:26px;min-height:0;padding:0;border-radius:8px;background:#26262d;border:1px solid #45464f;color:#e2e3ea;font-size:15px;line-height:1}.mini #chatMin{display:none}#chatLog p:first-child{padding-right:0}
+body:not(.mini) #chatLog{padding-right:36px}#chat.small{background:rgba(13,13,16,.66)}#chat.small #chatForm{display:none}#chat.small #chatLog p{font-size:13.5px;line-height:1.3;margin-bottom:4px}
