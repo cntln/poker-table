@@ -103,6 +103,10 @@ alter table holdem.session add column if not exists banked int not null default 
 create table if not exists holdem.seen (pid text primary key, t timestamptz not null default clock_timestamp()) with (fillfactor = 50, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 200);
 alter table holdem.seen enable row level security;
 revoke all on holdem.seen from public, anon, authenticated;
+-- Emoji thrown across the table. They're only kept for a moment, and never touch the game itself
+create unlogged table if not exists holdem.react (id bigserial primary key, t timestamptz not null default clock_timestamp(), pid text not null, at text not null, e text not null, tag text);
+alter table holdem.react enable row level security;
+revoke all on holdem.react from public, anon, authenticated;
 alter table holdem.game add column if not exists gone text[] not null default '{}',       -- players whose connection has dropped
   add column if not exists cohosts text[] not null default '{}';                           -- players trusted to run the table
 alter table holdem.seats add column if not exists graced boolean not null default false,   -- has had the extra time for a dropped connection this hand
@@ -655,8 +659,9 @@ begin
 end $$;
 
 /* ---------- what the site calls ---------- */
-create or replace function public.table_poll(k text, seen bigint default 0) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
-declare me jsonb := holdem.who(k); g holdem.game; my text; gone text[];
+drop function if exists public.table_poll(text, bigint);
+create or replace function public.table_poll(k text, seen bigint default 0, rx bigint default null) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare me jsonb := holdem.who(k); g holdem.game; my text; gone text[]; thrown jsonb;
 begin
   if me is null then raise exception 'Open your personal link to sign in.' using errcode = '28000'; end if;
   select * into g from holdem.game;
@@ -681,8 +686,12 @@ begin
     perform 1 from holdem.game for update;
     perform holdem.sync();
   end if;
-  if g.rev = seen then return null; end if;
-  return holdem.view(me);
+  -- rx is the last emoji this screen has. New ones come on their own, without sending the whole table again
+  if rx is not null then
+    select jsonb_agg(jsonb_build_object('id', r.id, 'from', r.pid, 'to', r.at, 'e', r.e, 'tag', r.tag) order by r.id) into thrown from holdem.react r where r.id > rx and r.t > clock_timestamp() - interval '6 seconds';
+  end if;
+  if g.rev = seen then return case when thrown is not null then jsonb_build_object('rx', thrown) end; end if;
+  return holdem.view(me) || case when thrown is null then '{}' else jsonb_build_object('rx', thrown) end;
 end $$;
 
 create or replace function public.table_act(k text, a jsonb) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
@@ -918,6 +927,23 @@ begin
   return coalesce((select jsonb_agg(jsonb_build_object('no', no, 't', (extract(epoch from t) * 1000)::bigint, 's', s) order by no) from holdem.track), '[]');
 end $$;
 
+-- Throw an emoji at someone at the table, or show one over your own name
+create or replace function public.table_react(k text, a jsonb) returns boolean language plpgsql volatile security definer set search_path = '' as $$
+declare me jsonb := holdem.who(k); my text; at_ text := a->>'to'; e_ text := a->>'e';
+begin
+  if me is null then raise exception 'Open your personal link to sign in.' using errcode = '28000'; end if;
+  my := case when me->>'role' = 'admin' then (select host_pid from holdem.game) when me->>'role' = 'watch' then null else me->>'pid' end;
+  if my is null or not exists (select 1 from holdem.seats where pid = my) then raise exception 'Take a seat to send reactions.'; end if;
+  if e_ is null or e_ <> all (array['😂','👏','🔥','😭','😡','🤡','🍅','💩','🐟','❤️','🍀','👋']) then raise exception 'Pick one of the reactions.'; end if;
+  if at_ is null or not exists (select 1 from holdem.seats where pid = at_) then raise exception 'They''ve left the table.'; end if;
+  perform pg_advisory_xact_lock(7301);                            -- in order, so nobody's screen skips one
+  delete from holdem.react where t < clock_timestamp() - interval '1 minute';
+  if (select count(*) from holdem.react where pid = my and t > clock_timestamp() - interval '5 seconds') >= 8 then raise exception 'Slow down a little.'; end if;
+  insert into holdem.react (pid, at, e, tag) values (my, at_, e_, left(a->>'tag', 40));
+  return true;
+end $$;
+
 revoke all on all functions in schema holdem from public, anon, authenticated;
-revoke all on function public.table_poll(text, bigint), public.table_act(text, jsonb), public.table_track(text), public.table_recap(text) from public;
-grant execute on function public.table_poll(text, bigint), public.table_act(text, jsonb), public.table_track(text), public.table_recap(text) to anon, authenticated;
+revoke all on function public.table_poll(text, bigint, bigint), public.table_react(text, jsonb), public.table_act(text, jsonb), public.table_track(text), public.table_recap(text) from public;
+grant execute on function public.table_poll(text, bigint, bigint), public.table_react(text, jsonb), public.table_act(text, jsonb), public.table_track(text), public.table_recap(text) to anon, authenticated;
+notify pgrst, 'reload schema';
