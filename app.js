@@ -141,7 +141,7 @@ setInterval(clock, 250);
 addEventListener('resize', () => S && draw());
 // Real recordings of chips, cards and a knock on wood (see sounds/LICENSE.txt). Lists are takes to choose between, so repeats don't sound identical
 const TAKES = { check: ['check1', 'check2'], call: ['chip1', 'chip2', 'chip3'], raise: ['raise1', 'raise2', 'raise3'], allin: ['allin3'], fold: ['fold1', 'fold2'], deal: ['deal1', 'deal2'], flip: ['flip1', 'flip2'],
-  buy: ['buy1'], bomb: ['planted'], squid: ['squid'], turn: ['turn'], low: ['low'], blinds: ['blinds'], win: ['pot'], other: ['pot'], big: ['big'], beat: ['beat'] };
+  buy: ['buy1'], bomb: ['planted2'], squid: ['squid'], turn: ['turn'], low: ['low'], blinds: ['blinds'], win: ['pot'], other: ['pot'], big: ['big'], beat: ['beat'] };
 const LOUD = { other: .5 }, QUIET = ['deal', 'flip', 'fold', 'other', 'buy', 'call', 'raise'];
 const clips = {}, lastTake = {}; let spare = false;
 // Only the window you used last makes sound, so two open tabs can't play everything twice
