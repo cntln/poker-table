@@ -278,8 +278,8 @@ function confetti() {
 }
 function style(pid) {
   const st = S.stats[pid] || {}, now = st.now || [0, 0, 0, 0, 0], all = st.all ? st.all.map((x, i) => x + now[i]) : null, pc = (a, b) => b ? Math.round(a / b * 100) + '%' : '–';
-  const row = (l, x) => `<tr><th>${l}</th><td>${pc(x[1], x[0])}</td><td>${pc(x[2], x[0])}</td><td>${pc(x[4], x[3])}</td><td>${x[0]}</td></tr>`;
-  return `<table class="sty n"><tr><th></th><th title="Put money in before the flop by choice">VPIP</th><th title="Raised before the flop">PFR</th><th title="Re-raised when facing one raise">3-bet</th><th>Hands</th></tr>${row('Tonight', now)}${all ? row('All time', all) : ''}</table>`;
+  const row = (l, x) => `<tr><th>${l}</th><td>${pc(x[1], x[0])}</td><td>${pc(x[2], x[0])}</td><td>${x[3] ? `${pc(x[4], x[3])} <small>${x[4]} of ${x[3]}</small>` : '–'}</td><td>${x[0]}</td></tr>`;
+  return `<table class="sty n"><tr><th></th><th title="Put money in before the flop by choice">VPIP</th><th title="Raised before the flop">PFR</th><th title="Re-raised before the flop, out of the times they faced one raise and could">3-bet</th><th>Hands</th></tr>${row('Tonight', now)}${all ? row('All time', all) : ''}</table>`;
 }
 function graph(pid) {
   const x = S.session.find(q => q.pid === pid); if (!x) return '';

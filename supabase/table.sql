@@ -531,8 +531,8 @@ begin
   select * into p from holdem.seats where seat = s;
   if g.turn is distinct from s then raise exception 'It isn''t your turn.'; end if;
   call := least(greatest(g.cur_bet - p.bet, 0), p.stack);
-  if g.phase = 'preflop' then                                     -- a 3-bet chance is facing exactly one raise with chips left to raise again
-    update holdem.seats set chance = chance or (g.pf_raises = 1 and stack > call and exists (select 1 from holdem.seats o where o.in_hand and not o.folded and o.seat <> s and o.stack > 0)),
+  if g.phase = 'preflop' then                                     -- a 3-bet chance is facing exactly one raise, with the chips and the right to raise again
+    update holdem.seats set chance = chance or (g.pf_raises = 1 and stack > call and not (p.moved and g.cur_bet - p.bet < g.min_raise) and exists (select 1 from holdem.seats o where o.in_hand and not o.folded and o.seat <> s and o.stack > 0)),
       vpip = vpip or t in ('call', 'raise'), pfr = pfr or t = 'raise', three = three or (t = 'raise' and g.pf_raises = 1) where seat = s;
     if t = 'raise' then update holdem.game set pf_raises = pf_raises + 1 where true; end if;
   end if;
