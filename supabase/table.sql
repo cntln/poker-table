@@ -938,7 +938,7 @@ begin
   if at_ is null or not exists (select 1 from holdem.seats where pid = at_) then raise exception 'They''ve left the table.'; end if;
   perform pg_advisory_xact_lock(7301);                            -- in order, so nobody's screen skips one
   delete from holdem.react where t < clock_timestamp() - interval '1 minute';
-  if (select count(*) from holdem.react where pid = my and t > clock_timestamp() - interval '5 seconds') >= 8 then raise exception 'Slow down a little.'; end if;
+  if (select count(*) from holdem.react where pid = my and t > clock_timestamp() - interval '5 seconds') >= 30 then raise exception 'Slow down a little.'; end if;
   insert into holdem.react (pid, at, e, tag) values (my, at_, e_, left(a->>'tag', 40));
   return true;
 end $$;

@@ -102,7 +102,7 @@ function draw() {
     const note = unlucky ? 'Bad beat' : shows && !won[n] ? 'Shows' : fl ? fl : won[n] ? `Won ${usd(won[n])}` : s.leaving ? 'Leaving' : s.gone ? 'Connection lost' : s.away ? 'Away' : s.in_hand && s.stack === 0 && inPlay() ? 'All in' : s.pending ? `+${usd(s.pending)} next hand` : inPlay() && s.last ? s.last : '';
     const b = buyFx[s.pid], chip = chipOn(b, g) ? `<span class="buyin n ${b.fresh ? 'fresh' : ''}">+${usd(b.amt)}</span>` : ''; if (b) b.fresh = false;
     const made = wonWith[n] || (me ? (pref.hand === 'on' ? holding(s) : '') : s.shown ? theirs(s) : '');
-    h += `<div data-seat="${n}" class="seat ${me ? 'me' : ''} ${cards.length ? 'cards' : ''} ${turn ? 'turn' : ''} ${won[n] ? 'won' : ''} ${won[n] && freshWin ? 'pop' : ''} ${open_ ? '' : (s.in_hand && s.folded) || s.away || (!s.in_hand && inPlay()) ? 'out' : ''}" style="${at}"><div class="hole">${cards.map(c => card(c, used && act.seat === n ? (used.includes(c) ? 'hit' : 'dim') : '')).join('')}</div>${pc}${me && g.phase === 'done' && s.in_hand && !s.shown ? '<button class="showme" data-show>Show cards</button>' : ''}<div class="plate">${chip}<span class="nm">${g.squid && g.marks.includes(s.pid) ? '<span class="sq" title="Still has a marker" aria-label="Still has a marker">🦑</span> ' : ''}${esc(s.name)}</span><span class="st n">${usd(s.stack)}</span>${made ? `<span class="has">${esc(made)}</span>` : ''}${turn ? '<div class="time"><i></i></div><span class="secs n" hidden></span>' : ''}${g.button === n && g.no ? '<span class="btnD" title="Dealer">D</span>' : ''}</div>${note ? `<span class="tag ${won[n] ? 'w' : ''} ${s.gone && note === 'Connection lost' ? 'lost' : unlucky ? 'bb' : fl || shows ? 'fl' : ''}">${esc(note)}</span>` : ''}</div>`;
+    h += `<div data-seat="${n}" class="seat ${me ? 'me' : ''} ${cards.length ? 'cards' : ''} ${turn ? 'turn' : ''} ${won[n] ? 'won' : ''} ${won[n] && freshWin ? 'pop' : ''} ${open_ ? '' : (s.in_hand && s.folded) || s.away || (!s.in_hand && inPlay()) ? 'out' : ''}" style="${at}"><div class="hole">${cards.map(c => card(c, used && act.seat === n ? (used.includes(c) ? 'hit' : 'dim') : '')).join('')}</div>${pc}${me && g.phase === 'done' && s.in_hand && !s.shown ? '<button class="showme" data-show>Show cards</button>' : ''}${me && pref.react === 'on' ? `<button class="rxb" data-rx aria-expanded="${rxOn}" aria-label="Send a reaction" title="Throw an emoji">😀</button>` : ''}<div class="plate">${chip}<span class="nm">${g.squid && g.marks.includes(s.pid) ? '<span class="sq" title="Still has a marker" aria-label="Still has a marker">🦑</span> ' : ''}${esc(s.name)}</span><span class="st n">${usd(s.stack)}</span>${made ? `<span class="has">${esc(made)}</span>` : ''}${turn ? '<div class="time"><i></i></div><span class="secs n" hidden></span>' : ''}${g.button === n && g.no ? '<span class="btnD" title="Dealer">D</span>' : ''}</div>${note ? `<span class="tag ${won[n] ? 'w' : ''} ${s.gone && note === 'Connection lost' ? 'lost' : unlucky ? 'bb' : fl || shows ? 'fl' : ''}">${esc(note)}</span>` : ''}</div>`;
     const cx = 50, cy = 46, k = tall() ? ($('#felt').clientHeight < 440 ? .43 : .36) : .33, lift = i === 0 ? .5 : k;
     if (s.bet && inPlay()) h += `<span class="bet n" style="left:${x + (cx - x) * lift}%;top:${y + (cy - y) * lift}%">${usd(s.bet)}</span>`;
   }
@@ -124,7 +124,7 @@ function draw() {
   // buttons wait half a second, so a double tap can't also play your next turn
   if (tk && tk !== lastTurn) { if (!plan) { guard = Date.now() + 500; setTimeout(bar, 520); sfx('turn', sndWait); } } lastTurn = tk; document.title = tk ? '● Your turn' : 'Poker table';
   if (freshWin && Object.keys(won).length) { sfx(won[S.me.seat] ? 'win' : 'other', sndWait); if (huge) { sfx('big', sndWait + .25); confetti(); } if (beat) sfx('beat', sndWait + (huge ? 1.9 : .7)); flyChips(Object.keys(won)); }
-  bar(); clock(); gameClock(); if (!$('#rx').hidden) openRx(); if (dlg) openDlg(dlg, true); if (tip) showTip(tip);
+  bar(); clock(); gameClock(); openRx(); if (dlg) openDlg(dlg, true); if (tip) showTip(tip);
 }
 function clock() {
   if (!S || S.game.turn == null) return; const el = $('.time'); if (!el) return;
@@ -136,7 +136,7 @@ function clock() {
 setInterval(clock, 250);
 addEventListener('resize', () => S && draw());
 // Real recordings of chips, cards and a knock on wood (see sounds/LICENSE.txt). Lists are takes to choose between, so repeats don't sound identical
-const TAKES = { check: ['check1', 'check2'], call: ['chip1', 'chip2', 'chip3'], raise: ['raise1', 'raise2', 'raise3'], allin: ['allin2'], fold: ['fold1', 'fold2'], deal: ['deal1', 'deal2'], flip: ['flip1', 'flip2'],
+const TAKES = { check: ['check1', 'check2'], call: ['chip1', 'chip2', 'chip3'], raise: ['raise1', 'raise2', 'raise3'], allin: ['allin3'], fold: ['fold1', 'fold2'], deal: ['deal1', 'deal2'], flip: ['flip1', 'flip2'],
   buy: ['buy1'], bomb: ['bomb'], squid: ['squid'], turn: ['turn'], low: ['low'], blinds: ['blinds'], win: ['pot'], other: ['pot'], big: ['big'], beat: ['beat'] };
 const LOUD = { other: .5 }, QUIET = ['deal', 'flip', 'fold', 'other', 'buy', 'call', 'raise'];
 const clips = {}, lastTake = {}; let spare = false;
@@ -167,7 +167,7 @@ function events(a, b) {
   if (gb.phase === 'done' && gb.result.squid && !(ga.no === gb.no && ga.phase === 'done')) setTimeout(() => sfx('squid'), 1500);
   if (same && gb.board.length > ga.board.length) out.push('flip');
   // an all in is a longer sound, so whatever comes next waits for it to land
-  const heard = [...new Set(out)].slice(0, 3); let at = 0; for (const n of heard) { sfx(n, at); at += n === 'allin' ? 1.05 : .28; }
+  const heard = [...new Set(out)].slice(0, 3); let at = 0; for (const n of heard) { sfx(n, at); at += n === 'allin' ? 1.5 : .28; }
   return at;
 }
 const five = c => { const r = c.map(x => (x >> 2) + 2).sort((a, b) => b - a), g = {}; r.forEach(x => g[x] = (g[x] || 0) + 1); const e = Object.entries(g).map(([k, v]) => [v, +k]).sort((a, b) => b[0] - a[0] || b[1] - a[1]), sh = e.map(x => x[0]).join(''), fl = c.every(x => x % 4 === c[0] % 4), st = e.length < 5 ? 0 : r[0] - r[4] === 4 ? r[0] : r.join() === '14,5,4,3,2' ? 5 : 0, k = e.map(x => x[1]);
@@ -286,7 +286,7 @@ function graph(pid) {
   <div class="grk"><span>Most <b class="n">${usd(best)}</b></span><span class="key">Bought in <b class="n">${usd(x.bought)}</b></span></div>${style(pid)}</div>`;
 }
 function showTip(pid) {
-  const seat = S && S.seats.find(s => s.pid === pid), el = seat && $(`[data-seat="${seat.seat}"] .plate`), t = $('#tip'); if (!el || dlg || !$('#rx').hidden) return hideTip();
+  const seat = S && S.seats.find(s => s.pid === pid), el = seat && $(`[data-seat="${seat.seat}"] .plate`), t = $('#tip'); if (!el || dlg) return hideTip();
   tip = pid; t.innerHTML = graph(pid); t.hidden = false; loadTrack();
   const r = el.getBoundingClientRect(), w = t.offsetWidth, hh = t.offsetHeight; t.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
   t.style.top = Math.max(8, r.top + r.height / 2 > innerHeight / 2 ? r.top - hh - 10 : r.bottom + 10) + 'px';
@@ -297,7 +297,8 @@ document.addEventListener('pointermove', e => { if (e.pointerType !== 'mouse' ||
 document.addEventListener('click', e => {
   if (e.target.closest?.('.me .has')) return openDlg('ranks');   // tapping what you've got shows where it ranks
   const p = plateAt(e);
-  if (!$('#rx').hidden) { if (e.target.closest?.('#rx,[data-a=rx]') || !e.target.isConnected) return; if (p) { rxTo = p; return openRx(); } return shutRx(); }
+  if (e.target.closest?.('#rx,[data-rx]')) return;
+  if (p && !$('#rx').hidden) { rxTo = p; return openRx(); }          // with the tray open, tapping a player aims at them
   if (p && !(pinned && tip === p)) { showTip(p); pinned = true; } else if (tip) hideTip(); });
 let alertT, told = '';
 function banner(big, small) {
@@ -322,32 +323,38 @@ setInterval(gameClock, 1000);
 
 /* ---------- emoji reactions ---------- */
 const EMO = [['😂', 'Laughing'], ['👏', 'Clap'], ['🔥', 'Fire'], ['😭', 'Crying'], ['😡', 'Angry'], ['🤡', 'Clown'], ['🍅', 'Tomato'], ['💩', 'Poo'], ['🐟', 'Fish'], ['❤️', 'Heart'], ['🍀', 'Good luck'], ['👋', 'Wave']], SPLAT = ['🍅', '💩'];
-let rxLast = 0, rxTo = null, rxHTML = '', rxWait = 0; const rxMine = new Set();
+let rxLast = 0, rxTo = null, rxHTML = '', rxWait = 0, rxOn = false; const rxMine = new Set();
 function openRx() {
-  const me = mine(), el = $('#rx'); if (!me || dlg || pref.react === 'off') return shutRx(); hideTip();
+  const me = S && mine(), el = $('#rx'); if (!rxOn || !me || dlg || pref.react === 'off') { el.hidden = true; return; }
   if (!S.seats.some(s => s.pid === rxTo)) rxTo = me.pid;
-  const others = S.seats.filter(s => s !== me), pick = (p, l) => `<button data-to="${esc(p)}" aria-pressed="${rxTo === p}">${esc(l)}</button>`;
-  const h = `<div class="rxw">${pick(me.pid, 'Over my name')}${others.map(s => pick(s.pid, 'At ' + s.name)).join('')}</div><div class="rxe">${EMO.map(([e, l]) => `<button data-e="${e}" aria-label="${l}">${e}</button>`).join('')}</div>`;
-  if (h !== rxHTML || el.hidden) { rxHTML = h; el.innerHTML = h; } el.hidden = false;
-  const u = $('#util').getBoundingClientRect(); el.style.top = 'auto'; el.style.bottom = Math.max(8, innerHeight - u.top + 8) + 'px'; el.style.left = Math.max(8, Math.min(u.left, innerWidth - el.offsetWidth - 8)) + 'px';
-  if (el.getBoundingClientRect().top < 8) { el.style.bottom = 'auto'; el.style.top = Math.min(u.bottom + 8, innerHeight - el.offsetHeight - 8) + 'px'; }
+  const thin = $('#felt').clientWidth < 760 || innerHeight < 481, pick = (p, l) => `<button data-to="${esc(p)}" aria-pressed="${rxTo === p}">${esc(l)}${thin ? ' ▸' : ''}</button>`;
+  const h = `<div class="rxw">${pick(me.pid, thin ? 'On me' : 'Over my name')}${S.seats.filter(s => s !== me).map(s => pick(s.pid, 'At ' + s.name)).join('')}</div><div class="rxe">${EMO.map(([e, l]) => `<button data-e="${e}" aria-label="${l}">${e}</button>`).join('')}</div><button class="rxx" data-x aria-label="Close reactions">×</button>`;
+  if (h !== rxHTML) { const at = $('.rxe')?.scrollLeft || 0; rxHTML = h; el.innerHTML = h; $('.rxe').scrollLeft = at; } el.hidden = false;
+  // just above your own cards, clear of the controls on either side
+  const F = $('#felt').getBoundingClientRect(), m = $('.seat.me .hole')?.getBoundingClientRect(); if (!m) return;
+  const box = q => { const r = $(q).getBoundingClientRect(); return r.width ? r : null; }, foot = m.top - 6; el.classList.toggle('thin', thin);
+  let l = F.left + 8, r = F.right - 8; const u = box('#util'), b = box('#bar'); if (!thin) { if (u && u.top < foot) l = Math.max(l, u.right + 10); if (b && b.top < foot) r = Math.min(r, b.left - 10); }
+  el.style.maxWidth = r - l + 'px'; el.style.bottom = innerHeight - foot + 'px'; el.style.left = Math.max(l, Math.min(m.left + m.width / 2 - el.offsetWidth / 2, r - el.offsetWidth)) + 'px';
 }
-function shutRx() { $('#rx').hidden = true; }
-$('#rx').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.to) { rxTo = b.dataset.to; openRx(); } else if (b.dataset.e) react(b.dataset.e); });
-addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#rx').hidden) { shutRx(); $('[data-a=rx]')?.focus(); } });
+function shutRx() { rxOn = false; $('[data-rx]')?.setAttribute('aria-expanded', false); openRx(); }
+$('#rx').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return; if ('x' in b.dataset) return shutRx(); if (b.dataset.e) return react(b.dataset.e);
+  // on a phone only the current pick shows, so tapping it moves on to the next player
+  const all = [mine().pid, ...S.seats.filter(s => s !== mine()).map(s => s.pid)]; rxTo = $('#rx').classList.contains('thin') ? all[(all.indexOf(rxTo) + 1) % all.length] : b.dataset.to; openRx();
+});
+addEventListener('keydown', e => { if (e.key === 'Escape' && !dlg && rxOn) { shutRx(); $('[data-rx]')?.focus(); } });
 // Your own shows straight away; everyone else gets it with their next update
 async function react(e) {
-  const me = mine(), now = Date.now(); if (!me || now - rxWait < 300) return; rxWait = now;
+  const me = mine(), now = Date.now(); if (!me || now - rxWait < 190) return; rxWait = now;
   const to = rxTo, tag = now.toString(36) + Math.random().toString(36).slice(2, 8); rxMine.add(tag); toss(e, me.pid, to);
-  shutRx();                                                        // out of the way, so you can watch it land
-  try { await rpc('table_react', { k: KEY, a: { e, to, tag } }); } catch (x) { toast(x.http ? x.message : 'Can’t reach the table. Check your connection.'); }
+  try { await rpc('table_react', { k: KEY, a: { e, to, tag } }); } catch (x) { if (!/^Slow down/.test(x.message)) toast(x.http ? x.message : 'Can’t reach the table. Check your connection.'); }
 }
 function caught(list, first) {
-  for (const r of list) { if (r.id <= rxLast) continue; rxLast = r.id; if (first || rxMine.delete(r.tag) || pref.react === 'off' || document.hidden) continue; toss(r.e, r.from, r.to); }
+  let n = 0; for (const r of list) { if (r.id <= rxLast) continue; rxLast = r.id; if (first || rxMine.delete(r.tag) || pref.react === 'off' || document.hidden) continue; setTimeout(() => S && toss(r.e, r.from, r.to), n++ * Math.min(90, 420 / list.length)); }   // a burst arrives together, so spread it out
 }
 function toss(e, from, to) {
   const fx = $('#fx'), F = fx.getBoundingClientRect(), spot = pid => { const s = S.seats.find(x => x.pid === pid), el = s && $(`[data-seat="${s.seat}"] .plate`); if (!el) return null; const r = el.getBoundingClientRect(); return [r.x + r.width / 2 - F.x, r.y + r.height / 2 - F.y, r.height]; };
-  const b = spot(to), a = spot(from) || b; if (!b || !EMO.some(x => x[0] === e) || fx.querySelectorAll('.emo').length > 24) return;
+  const b = spot(to), a = spot(from) || b; if (!b || !EMO.some(x => x[0] === e) || fx.querySelectorAll('.emo').length > 45) return;
   const el = document.createElement('span'), still = pref.anim === 'off' || matchMedia('(prefers-reduced-motion:reduce)').matches; el.className = 'emo'; el.textContent = e; el.setAttribute('aria-hidden', 'true'); fx.append(el);
   const at = (x, y, s = 1, r = 0, sx = s, sy = s) => `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%) rotate(${r}deg) scale(${sx},${sy})`, K = []; let ms;
   const j = (Math.random() - .5) * 26, X = b[0] + j;
@@ -436,7 +443,7 @@ const canRaise = () => { const g = S.game, s = mine(); return g.turn === s.seat 
 function bar() {
   if (!S) return; const g = S.game, s = mine(), yours = !!s && g.turn === s.seat, dis = busy || (yours && Date.now() < guard) ? 'disabled' : '';
   const go = S.me.mod && S.me.pid ? (g.running ? '<button data-a="pause" class="uyel">Pause</button>' : `<button class="${S.seats.filter(x => x.stack > 0 && !x.away).length > 1 ? 'pri' : ''}" data-a="start">${g.no ? 'Carry on' : 'Start'}</button>`) : '';
-  const u = (s ? `<button data-a="buy" class="ugo">${s.stack || s.pending ? 'Add chips' : 'Rebuy'}</button><button data-a="${s.away ? 'back' : 'away'}" class="${s.away ? 'pri' : ''}">${s.away ? 'I’m back' : 'Sit out'}</button><button data-a="leave" class="ured">Leave</button>` : '') + go + (s && pref.react === 'on' ? `<button data-a="rx" class="rxb" aria-label="Send a reaction" title="Throw an emoji">😀</button>` : '');
+  const u = (s ? `<button data-a="buy" class="ugo">${s.stack || s.pending ? 'Add chips' : 'Rebuy'}</button><button data-a="${s.away ? 'back' : 'away'}" class="${s.away ? 'pri' : ''}">${s.away ? 'I’m back' : 'Sit out'}</button><button data-a="leave" class="ured">Leave</button>` : '') + go;
   if (u !== utilHTML) { utilHTML = u; $('#util').innerHTML = u; }
   if (S.me.host && !S.me.pid) { $('#bar').className = 'ask'; return setBar(`<p class="hint">Which player are you? The host link can sit as any one player.</p><div class="row"><select id="iam" style="width:auto" aria-label="Your player">${S.roster.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select><button class="pri" data-a="iam">That’s me</button></div>`); }
   if (!s) { $('#bar').className = 'idle'; return setBar(S.seats.length >= 9 ? '<p class="hint">The table is full.</p>' : ''); }
@@ -488,12 +495,11 @@ const press = e => {
   if (b.dataset.rit) return send({ type: 'rit', yes: b.dataset.rit === '1' });
   if (a === 'time') warned = '';
   if (b.dataset.p) return setRaise(+b.dataset.p); if (b.dataset.m) return move(b.dataset.m);
-  if (a === 'rx') return $('#rx').hidden ? openRx() : shutRx();
   if (a === 'iam') send({ type: 'iam', pid: $('#iam').value }); else if (a === 'buy') openDlg('buy'); else if (a === 'away') send({ type: 'away', on: true }); else if (a === 'back') send({ type: 'away', on: false }); else if (a === 'leave') openDlg('leave'); else if (a) send({ type: a });
 };
 // on press rather than click, because the seat is redrawn whenever something changes
-const reveal = e => { const b = e.target.closest?.('[data-show]'); if (b && !b.disabled) { b.disabled = true; send({ type: 'show' }); } };
-$('#seats').addEventListener('pointerdown', reveal); $('#seats').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { if (e.target.closest?.('[data-show]')) e.preventDefault(); reveal(e); } });
+const reveal = e => { if (e.target.closest?.('[data-rx]')) { rxOn = !rxOn; $('[data-rx]')?.setAttribute('aria-expanded', rxOn); return openRx(); } const b = e.target.closest?.('[data-show]'); if (b && !b.disabled) { b.disabled = true; send({ type: 'show' }); } };
+$('#seats').addEventListener('pointerdown', reveal); $('#seats').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { if (e.target.closest?.('[data-show],[data-rx]')) e.preventDefault(); reveal(e); } });
 $('#bar').addEventListener('click', press); $('#util').addEventListener('click', press);
 $('#seats').addEventListener('click', e => { const b = e.target.closest('[data-sit]'); if (b) { ask = +b.dataset.sit; openDlg('sit'); } });
 addEventListener('keydown', e => { if (e.target.matches('input,select') || dlg || !S || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return; if (!canPlan()) return; const s = mine(), call = S.game.cur_bet > s.bet; if (e.key === 'c' && !touched) move(call ? 'call' : 'check'); if (e.key === 'f' && call) move('fold'); });
@@ -543,7 +549,7 @@ const VIEWS = {
     <div class="row">${ask === 'to_ledger' || ask === 'clear' ? `<span>${ask === 'clear' ? (S.linked === 'live' ? 'Wipe these scores and take their buy-ins out of the ledger?' : 'Wipe these scores?') : 'Send everyone’s final stacks to the ledger?'}</span><button class="danger" data-d="${ask}">${ask === 'clear' ? 'Wipe' : 'Send'}</button><button data-d="no">Cancel</button>` : `<button data-ask="to_ledger" ${S.ledger_live ? 'disabled' : ''}>Send to ledger</button>${boss ? '<button data-ask="clear">Clear without sending</button>' : ''}`}</div>${S.ledger_live ? '<p class="mut" style="margin-top:10px">The ledger already has a game running. Save or discard it there before sending this one.</p>' : ''}`; },
 };
 function openDlg(n, redraw) {
-  hideTip(); shutRx();
+  hideTip(); $('#rx').hidden = true;
   const typing = $('#dlgIn').contains(document.activeElement) && document.activeElement.matches('input,select');
   if (redraw && (typing || n === 'sit' || n === 'buy' || n === 'prefs' || n === 'recap')) return;
   let html = VIEWS[n]();   // a question gets Cancel beside its button; anything else gets Close
@@ -551,7 +557,7 @@ function openDlg(n, redraw) {
   if (redraw && html === dlgSig) return;
   const fresh = dlg !== n; dlg = n; dlgSig = html; $('#dlgIn').innerHTML = html; if (!$('#dlg').open) $('#dlg').showModal(); if (fresh) $('#dlg').scrollTop = 0;
 }
-const shut = () => $('#dlg').close(); $('#dlg').addEventListener('close', () => { document.body.append($('#toast'), $('#alert')); dlg = null; ask = null; });
+const shut = () => $('#dlg').close(); $('#dlg').addEventListener('close', () => { document.body.append($('#toast'), $('#alert')); dlg = null; ask = null; openRx(); });
 $('#dlg').addEventListener('click', async e => {
   if (e.target.id === 'dlg') return shut(); const b = e.target.closest('button'); if (!b || b.disabled) return;
   if (b.dataset.hear) return void sfx(b.dataset.hear, 0, true);
