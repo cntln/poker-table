@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=25">
+<link rel="stylesheet" href="style.css?v=26">
 </head>
 <body>
 <header>
@@ -23,6 +23,8 @@
 </header>
 <main id="main">
   <div id="felt" aria-label="Table"><div id="oval"><i class="stitch"></i><i class="cloth"></i><i class="line"></i><i class="crest">♠<b>Private games</b></i></div><div id="mid"></div><div id="seats"></div><div id="fx" aria-hidden="true"></div></div>
+  <div id="chat" role="region" aria-label="Chat" hidden><div id="chatLog" role="log" aria-live="polite" tabindex="0"></div><form id="chatForm"><input id="chatIn" maxlength="200" autocomplete="off" enterkeyhint="send" placeholder="Say something" aria-label="Message to everyone"><button aria-label="Send">➤</button><button type="button" id="chatX" aria-label="Close chat">×</button></form></div>
+  <button id="peek" hidden></button>
   <div id="util"></div>
   <div id="bar"></div>
 </main>
@@ -32,6 +34,6 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <dialog id="dlg"><div id="dlgIn"></div></dialog>
 <script src="config.js"></script>
-<script src="app.js?v=25"></script>
+<script src="app.js?v=26"></script>
 </body>
 </html>
