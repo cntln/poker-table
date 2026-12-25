@@ -127,6 +127,10 @@ end $$;
 -- the last session sent to the ledger, kept so its recap can still be read
 create table if not exists holdem.recaps (id int primary key default 1 check (id = 1), data jsonb not null);
 alter table holdem.recaps enable row level security;
+-- a full copy of any session that was cleared without being sent, so the host can bring it back. The last ten are kept
+create table if not exists holdem.cleared (id bigint generated always as identity primary key, t timestamptz not null default clock_timestamp(), data jsonb not null);
+alter table holdem.cleared enable row level security;
+revoke all on holdem.cleared from public, anon, authenticated;
 revoke all on holdem.recaps from public, anon, authenticated;
 revoke all on holdem.stats, holdem.track from public, anon, authenticated;
 -- these few rows change constantly, so tidy up after them often to stay quick all night
@@ -658,6 +662,9 @@ begin
     'linked', case when g.night is not null and g.night <> 'skip' then (select status from poker.nights where id = g.night) end,
     'cohosts', case when host then to_jsonb(g.cohosts) end,
     'watch_key', case when host then g.watch_key end,
+    'cleared', case when host and not exists (select 1 from holdem.session) then (select jsonb_agg(jsonb_build_object('id', c.id, 't', (extract(epoch from c.t) * 1000)::bigint, 'hands', c.data->'no',
+      'who', (select string_agg(x->>'name', ', ' order by x->>'ord') from jsonb_array_elements(c.data->'session') x),
+      'pot', (select coalesce(sum(b::int), 0) from jsonb_array_elements(c.data->'session') x, jsonb_array_elements_text(x->'buys') b)) order by c.id desc) from holdem.cleared c) end,
     'ledger_live', case when host or my = any(g.cohosts) then exists (select 1 from poker.nights where status = 'live' and id is distinct from g.night) end,
     'hands', coalesce((select jsonb_agg(jsonb_build_object('no', h.no, 'board', h.board, 'board2', h.board2, 'seats', h.seats, 'result', h.result) order by h.no desc)
       from (select * from holdem.hands order by no desc limit 12) h), '[]'));
@@ -665,8 +672,9 @@ end $$;
 
 /* ---------- what the site calls ---------- */
 drop function if exists public.table_poll(text, bigint);
-create or replace function public.table_poll(k text, seen bigint default 0, rx bigint default null) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
-declare me jsonb := holdem.who(k); g holdem.game; my text; gone text[]; thrown jsonb;
+drop function if exists public.table_poll(text, bigint, bigint);
+create or replace function public.table_poll(k text, seen bigint default 0, rx bigint default null, hh text default null) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare me jsonb := holdem.who(k); g holdem.game; my text; gone text[]; thrown jsonb; v jsonb; tag text;
 begin
   if me is null then raise exception 'Open your personal link to sign in.' using errcode = '28000'; end if;
   select * into g from holdem.game;
@@ -699,12 +707,17 @@ begin
         where c.id > rx and c.t > clock_timestamp() - interval '12 hours' order by c.id desc limit 60) q) z;
   end if;
   if g.rev = seen then return case when thrown is not null then jsonb_build_object('rx', thrown) end; end if;
-  return holdem.view(me) || case when thrown is null then '{}' else jsonb_build_object('rx', thrown) end;
+  v := holdem.view(me);
+  if hh is not null then                                          -- hh marks the hand history this screen already has, which is half of every update
+    tag := md5(v->>'hands');
+    v := case when tag = hh then v - 'hands' else v end || jsonb_build_object('hh', tag);
+  end if;
+  return v || case when thrown is null then '{}' else jsonb_build_object('rx', thrown) end;
 end $$;
 
 create or replace function public.table_act(k text, a jsonb) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
-  me jsonb := holdem.who(k); t text := a->>'type'; host boolean; my text; g holdem.game; p holdem.seats; amt int; nm text; nid text; r record; prior int; back int := 0;
+  me jsonb := holdem.who(k); t text := a->>'type'; host boolean; my text; g holdem.game; p holdem.seats; amt int; nm text; nid text; r record; prior int; back int := 0; old jsonb;
 begin
   if me is null then raise exception 'Open your personal link to sign in.' using errcode = '28000'; end if;
   if me->>'role' = 'watch' then raise exception 'You''re watching. Ask the host for your own link to play.'; end if;
@@ -887,6 +900,12 @@ begin
       update holdem.game set sent_night = nid where true;
       update poker.config set rev = rev + 1 where true;
     end if;
+    if t = 'clear' and exists (select 1 from holdem.session where cardinality(buys) > 0) and not exists (select 1 from poker.nights where id = g.night and status = 'done') then
+      insert into holdem.cleared (data) select jsonb_build_object('no', g.hand_no, 'started', g.started, 'button', g.button,
+        'session', (select jsonb_agg(to_jsonb(x) - 'sent' order by x.ord) from holdem.session x), 'hands', (select jsonb_agg(to_jsonb(x) order by x.no) from holdem.hands x),
+        'track', (select jsonb_agg(to_jsonb(x) order by x.no) from holdem.track x), 'stats', (select jsonb_agg(to_jsonb(x)) from holdem.stats x where scope = 'now'));
+      delete from holdem.cleared where id not in (select id from holdem.cleared order by id desc limit 10);
+    end if;
     if t = 'clear' and exists (select 1 from poker.nights where id = g.night and status = 'live') then   -- a cleared game leaves nothing behind in the ledger
       delete from poker.entries where night_id = g.night and pid in (select pid from holdem.session where sent is not null);
       if exists (select 1 from poker.entries where night_id = g.night) then insert into poker.log (night_id, text) values (g.night, 'The poker table was cleared, so its buy-ins were removed');
@@ -902,6 +921,17 @@ begin
     update holdem.game set night = null where true;
     delete from holdem.seats where true; delete from holdem.session where true; delete from holdem.hands where true; delete from holdem.track where true;
     update holdem.game set sb = coalesce(base[1], sb), bb = coalesce(base[2], bb), base = null, up_at = null, started = null, marks = '{}', squid_in = '{}', bomb_next = false, running = false, button = null, hand_no = 0 where true;
+  elsif t = 'bring_back' then                                     -- everyone's chips wait for them: they sit down again, or the host sends it all to the ledger
+    select data into old from holdem.cleared where id = (a->>'id')::bigint for update;
+    if old is null then raise exception 'That copy has gone.'; end if;
+    if exists (select 1 from holdem.session) or exists (select 1 from holdem.seats) then raise exception 'There''s already a game on the table. Send or clear it first.'; end if;
+    delete from holdem.hands where true; delete from holdem.track where true; delete from holdem.stats where scope = 'now';
+    insert into holdem.session select * from jsonb_populate_recordset(null::holdem.session, old->'session');
+    if jsonb_typeof(old->'hands') = 'array' then insert into holdem.hands select * from jsonb_populate_recordset(null::holdem.hands, old->'hands'); end if;
+    if jsonb_typeof(old->'track') = 'array' then insert into holdem.track select * from jsonb_populate_recordset(null::holdem.track, old->'track'); end if;
+    if jsonb_typeof(old->'stats') = 'array' then insert into holdem.stats select * from jsonb_populate_recordset(null::holdem.stats, old->'stats'); end if;
+    update holdem.game set night = null, hand_no = (old->>'no')::int, started = (old->>'started')::timestamptz, button = (old->>'button')::int, running = false where true;
+    delete from holdem.cleared where id = (a->>'id')::bigint;
   else raise exception 'Unknown action.';
   end if;
 
@@ -971,6 +1001,6 @@ begin
 end $$;
 
 revoke all on all functions in schema holdem from public, anon, authenticated;
-revoke all on function public.table_poll(text, bigint, bigint), public.table_react(text, jsonb), public.table_chat(text, jsonb), public.table_act(text, jsonb), public.table_track(text), public.table_recap(text) from public;
-grant execute on function public.table_poll(text, bigint, bigint), public.table_react(text, jsonb), public.table_chat(text, jsonb), public.table_act(text, jsonb), public.table_track(text), public.table_recap(text) to anon, authenticated;
+revoke all on function public.table_poll(text, bigint, bigint, text), public.table_react(text, jsonb), public.table_chat(text, jsonb), public.table_act(text, jsonb), public.table_track(text), public.table_recap(text) from public;
+grant execute on function public.table_poll(text, bigint, bigint, text), public.table_react(text, jsonb), public.table_chat(text, jsonb), public.table_act(text, jsonb), public.table_track(text), public.table_recap(text) to anon, authenticated;
 notify pgrst, 'reload schema';
