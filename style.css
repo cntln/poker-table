@@ -311,3 +311,11 @@ body:not(.mini) #util{width:var(--lw,104px);grid-template-columns:1fr 1fr}
 #chatIn:focus,#chatIn:focus-visible{outline:none}#chat:focus-within{border-color:var(--hi)}
 @media(max-width:560px) and (min-height:601px) and (max-height:780px) and (orientation:portrait){.seat.me{margin-top:-7px}}
 @media(max-width:380px) and (min-height:601px) and (orientation:portrait){.rxb{width:30px;height:30px;font-size:16px;margin-top:-4px}}
+/* who won each board, straight under it */
+.cap{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 14px;font-size:16px;line-height:1.25;text-align:center;color:#e2e3ea;background:rgba(0,0,0,.6);border-radius:10px;padding:4px 12px}.cap b{color:#fff}.cap .n{color:var(--win)}
+#mid.two:has(.cap) .msg:empty{display:none}
+@container (max-width:760px){.cap{font-size:12px;padding:2px 7px;max-width:58cqw;gap:0 8px}#mid.two:has(.cap){gap:3px}#mid.two:has(.cap) .potrow{display:none}}
+#alert.bomb{background:#b3202f;color:#fff}
+.cap{max-width:min(40cqw,560px)}#mid.two:has(.cap) .c.hit{transform:none}@container (max-width:760px){.cap{max-width:58cqw}}
+@container (max-width:760px){#mid .cap.b1{order:-3}#mid:has(.cap) .potrow+.board{order:-2}#mid .cap.b2{order:-1}}
+@container (max-width:760px){#mid.two:has(.cap){top:42.5%}}

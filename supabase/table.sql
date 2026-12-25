@@ -459,7 +459,7 @@ begin
     if contested then pots := pots || jsonb_build_object('amt', amt, 'elig', to_jsonb(elig)); end if;
   end loop;
   update holdem.game set phase = 'done', turn = null, deadline = null, runout = false, rit_open = false, deck = '{}',
-    next_at = clock_timestamp() + case when live > 1 and nb = 2 then interval '9 seconds' when live > 1 then interval '7 seconds' else interval '5 seconds' end,
+    next_at = clock_timestamp() + case when live > 1 and g.bomb then interval '16 seconds' when live > 1 and nb = 2 then interval '12 seconds' when live > 1 then interval '7 seconds' else interval '5 seconds' end,
     result = jsonb_build_object('twice', g.twice, 'bb', g.bb, 'showdown', live > 1, 'pots', pots, 'wins', (
       select coalesce(jsonb_agg(jsonb_build_object('seat', s.seat, 'pid', s.pid, 'name', s.name, 'amt', (x.value #>> '{}')::int,
         'board', case when nb = 2 then split_part(x.key, '.', 2)::int end,
