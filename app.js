@@ -44,7 +44,13 @@ async function rpc(fn, args) {
 }
 function sync(t, warn) { $('#sync').textContent = t; $('#sync').className = warn ? 'warn' : ''; }
 let tT; function toast(m) { const t = $('#toast'); ($('#dlg').open ? $('#dlg') : document.body).append(t); t.textContent = m; t.classList.add('on'); clearTimeout(tT); tT = setTimeout(() => t.classList.remove('on'), 4000); }
-function take(v) { if (!v || (S && v.rev < S.rev)) return; const wait = S ? events(S, v) : 0; S = v; skew = v.now - Date.now(); sndWait = wait; draw(); sndWait = 0; }
+// The hand history only comes when it has changed. hh is its fingerprint, and if ours ever doesn't match we ask for the lot again
+let whole = false;
+function take(v) {
+  if (!v || (S && v.rev < S.rev)) return;
+  if (!v.hands) { if (!S || S.hh !== v.hh) { whole = true; return; } v.hands = S.hands; } else if (v.hh == null && S && S.hh && JSON.stringify(v.hands) === JSON.stringify(S.hands)) v.hh = S.hh;
+  whole = false; const wait = S ? events(S, v) : 0; S = v; skew = v.now - Date.now(); sndWait = wait; draw(); sndWait = 0;
+}
 function noLink(changed) { S = null; $('#felt').hidden = true; $('#bar').innerHTML = `<h2>${changed ? 'That link has changed' : 'Open your personal link first'}</h2><p class="hint">It’s the same link you use for the ledger. Open it once on this device, or ask the host for your current one.</p>`; sync('Not signed in', 1); }
 // Browsers slow a hidden tab's timers to as little as once a minute, which would miss your turn while you're in Discord. A worker's timer isn't slowed.
 let ticker = null, wakeUp = null;
@@ -54,7 +60,7 @@ for (const ev of ['online', 'focus']) addEventListener(ev, () => wakeUp?.()); do
 async function loop() {
   if (!KEY) return noLink(false);
   let wait = 1000;
-  if (!busy) try { const v = await rpc('table_poll', { k: KEY, seen: S ? S.rev : 0, rx: rxLast }), first = !S; if (v && v.rev != null) take(v); if (v && v.rx) caught(v.rx, first); fails = 0; sync('Live'); }
+  if (!busy) try { const v = await rpc('table_poll', { k: KEY, seen: S && !whole ? S.rev : 0, rx: rxLast, hh: S && !whole && S.hh || '' }), first = !S; if (v && v.rev != null) take(v); if (v && v.rx) caught(v.rx, first); fails = 0; sync('Live'); }
   catch (e) { if (e.signin) return noLink(true); if (++fails > 1) sync('Reconnecting…', 1); wait = Math.min(8000, 1000 * fails); }
   const g = S && S.game;
   // quickest while a hand is on and you're in the game; slower when nothing can happen
@@ -597,7 +603,9 @@ const VIEWS = {
     <h3>Player links</h3><p class="mut">Everyone has their own link, tied to their name in the ledger. The same link works every week, and opening it once signs that device in to both the table and the ledger. Send each person only their own.</p>
     ${S.roster.map(p => `<div class="pl"><b>${esc(p.name)}</b><button class="sm" data-link="${esc(p.id)}">Copy table link</button></div>`).join('') || '<p class="mut">Add players in the ledger’s Setup page first.</p>'}`}
     <h3>End the session</h3><p class="mut">Pause first and let the hand finish. Sending puts everyone’s final stacks in the ledger, ready for ${boss ? 'you' : 'the host'} to check and save. ${boss ? 'Both options empty' : 'It empties'} this table.</p>
-    <div class="row">${ask === 'to_ledger' || ask === 'clear' ? `<span>${ask === 'clear' ? (S.linked === 'live' ? 'Wipe these scores and take their buy-ins out of the ledger?' : 'Wipe these scores?') : 'Send everyone’s final stacks to the ledger?'}</span><button class="danger" data-d="${ask}">${ask === 'clear' ? 'Wipe' : 'Send'}</button><button data-d="no">Cancel</button>` : `<button data-ask="to_ledger" ${S.ledger_live ? 'disabled' : ''}>Send to ledger</button>${boss ? '<button data-ask="clear">Clear without sending</button>' : ''}`}</div>${S.ledger_live ? '<p class="mut" style="margin-top:10px">The ledger already has a game running. Save or discard it there before sending this one.</p>' : ''}`; },
+    <div class="row">${ask === 'to_ledger' || ask === 'clear' ? `<span>${ask === 'clear' ? (S.linked === 'live' ? 'Clear this game and take its buy-ins out of the ledger? Nobody’s result is recorded.' : S.session.length ? 'Clear this game? Nobody’s result is recorded.' : 'Clear the table?') : 'Send everyone’s final stacks to the ledger?'}</span><button class="danger" data-d="${ask}">${ask === 'clear' ? 'Clear' : 'Send'}</button><button data-d="no">Cancel</button>` : `<button data-ask="to_ledger" ${S.ledger_live ? 'disabled' : ''}>Send to ledger</button>${boss ? '<button data-ask="clear">Clear without sending</button>' : ''}`}</div>${S.ledger_live ? '<p class="mut" style="margin-top:10px">The ledger already has a game running. Save or discard it there before sending this one.</p>' : ''}
+    ${boss && S.cleared && S.cleared.length ? `<h3>Cleared games</h3><p class="mut">A copy is kept when you clear a game without sending it. Bringing one back puts its scores and buy-ins back on the table. People can sit down with the chips they had, or you can send it to the ledger. The last ten are kept.</p>
+    ${S.cleared.map(c => `<div class="pl"><div class="clr"><b>${new Date(c.t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}, ${hm(c.t)}</b><span>${esc(c.who)}</span><span>${c.hands} hand${c.hands === 1 ? '' : 's'}, ${usd(c.pot)} bought in</span></div><button type="button" class="sm" data-d="bring_back" data-id="${c.id}">Bring back</button></div>`).join('')}` : ''}`; },
 };
 function openDlg(n, redraw) {
   hideTip(); $('#rx').hidden = true;
@@ -626,8 +634,8 @@ $('#dlg').addEventListener('click', async e => {
   if (b.dataset.ask) { ask = b.dataset.ask; return openDlg('host'); }
   if (b.dataset.copy) { try { await navigator.clipboard.writeText(recapText(recap)); toast('Copied. Paste it into Discord.'); } catch { toast('Your browser blocked copying.'); } return; }
   const d = b.dataset.d; if (!d) return; if (d === 'x') return shut(); if (d === 'recap') return showRecap(); if (d === 'no') { ask = null; return openDlg('host'); }
-  const ok = await send(d === 'cohost' ? { type: 'cohost', on: b.dataset.on === '1', pid: b.dataset.pid || $('#coPick').value } : d === 'link' ? { type: 'link', on: !S.link_on } : d === 'bomb' ? { type: 'bomb', on: !S.game.bomb_next } : { type: d, pid: b.dataset.pid }); if (!ok) return;
-  if (d === 'to_ledger') { toast('Sent to the ledger.'); showRecap(); } else if (d === 'leave' || d === 'clear') shut(); else toast(d === 'bomb' ? (S.game.bomb_next ? 'The next hand is a bomb pot.' : 'Bomb pot cancelled.') : d === 'link' ? (S.link ? 'Linked to the ledger.' : 'The ledger link is off.') : d === 'watch_link' ? 'New spectator link made. The old one has stopped working.' : 'Done.');
+  const ok = await send(d === 'cohost' ? { type: 'cohost', on: b.dataset.on === '1', pid: b.dataset.pid || $('#coPick').value } : d === 'link' ? { type: 'link', on: !S.link_on } : d === 'bomb' ? { type: 'bomb', on: !S.game.bomb_next } : d === 'bring_back' ? { type: d, id: +b.dataset.id } : { type: d, pid: b.dataset.pid }); if (!ok) return;
+  if (d === 'to_ledger') { toast('Sent to the ledger.'); showRecap(); } else if (d === 'leave') shut(); else if (d === 'clear') { shut(); toast('Table cleared. A copy is in Host if you need it back.'); } else if (d === 'bring_back') { ask = null; openDlg('host'); toast('Game brought back.'); } else toast(d === 'bomb' ? (S.game.bomb_next ? 'The next hand is a bomb pot.' : 'Bomb pot cancelled.') : d === 'link' ? (S.link ? 'Linked to the ledger.' : 'The ledger link is off.') : d === 'watch_link' ? 'New spectator link made. The old one has stopped working.' : 'Done.');
 });
 // One ticket per buy-in window: if the reply gets lost and you press again, the server knows it's the same buy-in
 const ticket = f => f.dataset.req ??= Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
