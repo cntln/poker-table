@@ -717,7 +717,7 @@ end $$;
 
 create or replace function public.table_act(k text, a jsonb) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
-  me jsonb := holdem.who(k); t text := a->>'type'; host boolean; my text; g holdem.game; p holdem.seats; amt int; nm text; nid text; r record; prior int; back int := 0; old jsonb;
+  me jsonb := holdem.who(k); t text := a->>'type'; host boolean; my text; g holdem.game; p holdem.seats; amt int; nm text; nid text; r record; prior int; back int := 0; old jsonb; saved boolean;
 begin
   if me is null then raise exception 'Open your personal link to sign in.' using errcode = '28000'; end if;
   if me->>'role' = 'watch' then raise exception 'You''re watching. Ask the host for your own link to play.'; end if;
@@ -897,6 +897,7 @@ begin
         from holdem.session x where cardinality(x.buys) > 0 or x.cashed <> 0;   -- someone with chips but no buy-in left still counts
       insert into poker.log (night_id, text) values (nid, 'Final stacks sent over from the poker table');
       update poker.nights set locked = false where id = nid;
+      saved := holdem.close_night(nid, a->'pays');
       update holdem.game set sent_night = nid where true;
       update poker.config set rev = rev + 1 where true;
     end if;
@@ -937,13 +938,35 @@ begin
 
   perform holdem.sync();
   update holdem.game set rev = rev + 1 where true;
-  return holdem.view(me);
+  return holdem.view(me) || case when saved is null then '{}' else jsonb_build_object('saved', saved) end;
+end $$;
+
+-- Saves the ledger game as finished, the same as pressing save over there. Payments come from the sender's screen, so they're
+-- checked against everyone's result first. If they don't match, the game is just left open for the host to check
+create or replace function holdem.close_night(nid text, pays jsonb) returns boolean language plpgsql volatile set search_path = '' as $$
+declare n poker.nights; slack int;
+begin
+  select * into n from poker.nights where id = nid and status = 'live';
+  if n.id is null then return false; end if;
+  slack := case when n.rate = round(n.rate) then 0 else 2 end;                 -- other rates leave stray pennies to share out
+  if pays is null or jsonb_typeof(pays) <> 'array' then pays := '[]'; end if;
+  if exists (
+    with nets as (select x.name, round(coalesce(x.out, 0) * n.rate * 100) - round((select coalesce(sum(b), 0) from unnest(x.buys) b) * n.rate * 100) p from poker.entries x where x.night_id = n.id),
+    flows as (select y->>'to' as name, (y->>'amt')::numeric f from jsonb_array_elements(pays) y union all select y->>'from', -(y->>'amt')::numeric from jsonb_array_elements(pays) y),
+    tot as (select name, sum(f) f from flows group by name)
+    select 1 from nets full join tot using (name) where abs(coalesce(nets.p, 999999999) - coalesce(tot.f, 0)) > slack) then return false; end if;
+  delete from poker.payments where night_id = n.id;
+  insert into poker.payments (night_id, idx, from_name, to_name, amt) select n.id, (o - 1)::int, y->>'from', y->>'to', (y->>'amt')::int from jsonb_array_elements(pays) with ordinality q(y, o) where (y->>'amt')::int > 0;
+  update poker.nights set status = 'done', closed = clock_timestamp() where id = n.id;
+  insert into poker.log (night_id, text) values (n.id, 'Game saved from the poker table');
+  return true;
+exception when invalid_text_representation or numeric_value_out_of_range then return false;
 end $$;
 
 -- Everything the end-of-night recap is made from. Only cards that were shown are in the hand history.
 create or replace function holdem.recap() returns jsonb language sql stable set search_path = '' as $$
   select jsonb_build_object('started', (extract(epoch from g.started) * 1000)::bigint, 'ended', (extract(epoch from (select max(t) from holdem.hands)) * 1000)::bigint, 'bb', g.bb,
-    'rate', c.rate, 'mode', coalesce(n.mode, c.mode), 'banker', coalesce(n.banker, c.banker),
+    'rate', coalesce(n.rate, c.rate), 'mode', coalesce(n.mode, c.mode), 'banker', coalesce(n.banker, c.banker),
     'session', coalesce((select jsonb_agg(jsonb_build_object('pid', x.pid, 'name', x.name, 'buys', cardinality(x.buys), 'bought', (select coalesce(sum(b), 0) from unnest(x.buys) b),
       'now', x.cashed + coalesce((select s.stack + s.pending + case when g.phase in ('idle', 'done') then 0 else s.total end from holdem.seats s where s.pid = x.pid), 0)) order by x.ord) from holdem.session x), '[]'),
     'stats', coalesce((select jsonb_object_agg(pid, jsonb_build_array(hands, vpip, pfr, chances, threes)) from holdem.stats where scope = 'now'), '{}'),
