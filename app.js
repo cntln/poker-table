@@ -57,14 +57,17 @@ let ticker = null, wakeUp = null;
 try { ticker = new Worker('tick.js'); ticker.onmessage = () => wakeUp?.(); ticker.onerror = () => { ticker = null; wakeUp?.(); }; } catch {}
 const rest = ms => new Promise(go => { wakeUp = go; if (ticker) ticker.postMessage(ms); else setTimeout(go, ms); });
 for (const ev of ['online', 'focus']) addEventListener(ev, () => wakeUp?.()); document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeUp?.(); });
+// A tab left open on a quiet table eases off after ten minutes, and picks straight up again when you touch it or something happens
+let stir = Date.now(), stirRev = 0; const quiet = () => Date.now() - stir > 600000;
+for (const ev of ['pointerdown', 'pointermove', 'keydown', 'focus']) addEventListener(ev, () => { const q = quiet(); stir = Date.now(); if (q) wakeUp?.(); }, { passive: true });
 async function loop() {
   if (!KEY) return noLink(false);
   let wait = 1000;
   if (!busy) try { const v = await rpc('table_poll', { k: KEY, seen: S && !whole ? S.rev : 0, rx: rxLast, hh: S && !whole && S.hh || '' }), first = !S; if (v && v.rev != null) take(v); if (v && v.rx) caught(v.rx, first); fails = 0; sync('Live'); }
   catch (e) { if (e.signin) return noLink(true); if (++fails > 1) sync('Reconnecting…', 1); wait = Math.min(8000, 1000 * fails); }
-  const g = S && S.game;
+  const g = S && S.game; if (S && S.rev !== stirRev) { stirRev = S.rev; stir = Date.now(); }
   // quickest while a hand is on and you're in the game; slower when nothing can happen
-  if (fails) wait = Math.min(8000, 1000 * fails); else if (document.hidden && !(S && S.me.seat)) wait = 8000; else if (g && !g.running && g.phase === 'idle') wait = 2500; else if (g && S.me.seat && g.phase !== 'idle') wait = 450;
+  if (fails) wait = Math.min(8000, 1000 * fails); else if (document.hidden && !(S && S.me.seat)) wait = 8000; else if (g && g.phase === 'idle' && quiet()) wait = S.me.seat ? 5000 : 15000; else if (g && !g.running && g.phase === 'idle') wait = 2500; else if (g && S.me.seat && g.phase !== 'idle') wait = 450;
   await rest(wait); loop();
 }
 async function send(a) {

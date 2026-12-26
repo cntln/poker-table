@@ -887,10 +887,12 @@ begin
         select (now() at time zone 'Europe/London')::date, 'live', c.rate, g.buy_in / 100.0, c.mode,
           coalesce((select x.name from holdem.session x where x.name = c.banker), '') from poker.config c returning id into nid;
       else
-        -- someone in the ledger who never sat down here would stop the game ever adding up
-        insert into poker.log (night_id, text) select nid, e.name || ' never sat at the poker table, so was taken out (had ' || poker.chips((select coalesce(sum(b), 0) from unnest(e.buys) b)) || ' in)'
+        -- someone in the ledger who never sat down here: taken out if they had nothing in. If they did, they stay, and the game
+        -- can't be saved until the host has put in what they left with
+        insert into poker.log (night_id, text) select nid, e.name || case when (select coalesce(sum(b), 0) from unnest(e.buys) b) > 0
+            then ' has ' || poker.chips((select coalesce(sum(b), 0) from unnest(e.buys) b)) || ' in here but never sat at the poker table. Put in their cash-out or take them out, then save' else ' never sat at the poker table, so was taken out' end
           from poker.entries e where e.night_id = nid and not coalesce(e.pid in (select pid from holdem.session where cardinality(buys) > 0 or cashed <> 0), false);
-        delete from poker.entries where night_id = nid;
+        delete from poker.entries e where e.night_id = nid and (coalesce(e.pid in (select pid from holdem.session where cardinality(buys) > 0 or cashed <> 0), false) or (select coalesce(sum(b), 0) from unnest(e.buys) b) <= 0);
       end if;
       insert into poker.entries (night_id, pid, name, buys, out, ord)
         select nid, x.pid, x.name, array(select b / 100.0 from unnest(x.buys) with ordinality q(b, o) order by o), x.cashed / 100.0, row_number() over (order by x.ord)
@@ -928,6 +930,7 @@ begin
     if exists (select 1 from holdem.session) or exists (select 1 from holdem.seats) then raise exception 'There''s already a game on the table. Send or clear it first.'; end if;
     delete from holdem.hands where true; delete from holdem.track where true; delete from holdem.stats where scope = 'now';
     insert into holdem.session select * from jsonb_populate_recordset(null::holdem.session, old->'session');
+    update holdem.session x set name = p2.name from poker.players p2 where p2.id = x.pid;      -- they may have been renamed since
     if jsonb_typeof(old->'hands') = 'array' then insert into holdem.hands select * from jsonb_populate_recordset(null::holdem.hands, old->'hands'); end if;
     if jsonb_typeof(old->'track') = 'array' then insert into holdem.track select * from jsonb_populate_recordset(null::holdem.track, old->'track'); end if;
     if jsonb_typeof(old->'stats') = 'array' then insert into holdem.stats select * from jsonb_populate_recordset(null::holdem.stats, old->'stats'); end if;
