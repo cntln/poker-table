@@ -317,7 +317,7 @@ document.addEventListener('click', e => {
   if (e.target.closest?.('.me .has')) return openDlg('ranks');   // tapping what you've got shows where it ranks
   const p = plateAt(e);
   if (e.target.closest?.('#rx,[data-rx]')) return;
-  if (p && !$('#rx').hidden) { rxTo = p; return openRx(); }          // with the tray open, tapping a player aims at them
+  if (p && !$('#rx').hidden) { if (mine() && p !== mine().pid && !potIn(mine())) return toast('You’re not in this pot, so you can’t throw at others.'); rxTo = p; return openRx(); }          // with the tray open, tapping a player aims at them
   if (p && !(pinned && tip === p)) { showTip(p); pinned = true; } else if (tip) hideTip(); });
 let alertT, told = '';
 function banner(big, small, snd = 'blinds', ms = 7000) {
@@ -342,12 +342,14 @@ setInterval(gameClock, 1000);
 
 /* ---------- emoji reactions ---------- */
 const EMO = [['😂', 'Laughing'], ['👏', 'Clap'], ['🔥', 'Fire'], ['😭', 'Crying'], ['😡', 'Angry'], ['🤡', 'Clown'], ['🍅', 'Tomato'], ['💩', 'Poo'], ['🐟', 'Fish'], ['❤️', 'Heart'], ['🍀', 'Good luck'], ['👋', 'Wave']], SPLAT = ['🍅', '💩'];
-let rxLast = 0, rxTo = null, rxHTML = '', rxWait = 0, rxOn = false; const rxMine = new Set();
+let rxLast = 0, rxTo = null, rxHTML = '', rxWait = 0, rxOn = false; const rxMine = new Set(), rxSent = [];
+// Only people still in the hand can throw at others. Between games anyone can
+const potIn = me => S.game.phase === 'idle' || (me.in_hand && !me.folded);
 function openRx() {
   const me = S && mine(), el = $('#rx'); if (!rxOn || !me || dlg || pref.react === 'off') { el.hidden = true; return; }
-  if (!S.seats.some(s => s.pid === rxTo)) rxTo = me.pid;
+  const inPot = potIn(me); if (!inPot || !S.seats.some(s => s.pid === rxTo)) rxTo = me.pid;
   const thin = $('#felt').clientWidth < 760 || innerHeight < 481, pick = (p, l) => `<button data-to="${esc(p)}" aria-pressed="${rxTo === p}">${esc(l)}${thin ? ' ▸' : ''}</button>`;
-  const h = `<div class="rxw">${pick(me.pid, thin ? 'On me' : 'Over my name')}${S.seats.filter(s => s !== me).map(s => pick(s.pid, 'At ' + s.name)).join('')}</div><div class="rxe">${EMO.map(([e, l]) => `<button data-e="${e}" aria-label="${l}">${e}</button>`).join('')}</div><button class="rxx" data-x aria-label="Close reactions">×</button>`;
+  const h = `<div class="rxw">${pick(me.pid, thin ? 'On me' : 'Over my name')}${inPot ? S.seats.filter(s => s !== me).map(s => pick(s.pid, 'At ' + s.name)).join('') : thin ? '' : '<span class="rxn">You’re not in this pot, so you can’t throw at others</span>'}</div><div class="rxe">${EMO.map(([e, l]) => `<button data-e="${e}" aria-label="${l}">${e}</button>`).join('')}</div><button class="rxx" data-x aria-label="Close reactions">×</button>`;
   if (h !== rxHTML) { const at = $('.rxe')?.scrollLeft || 0; rxHTML = h; el.innerHTML = h; $('.rxe').scrollLeft = at; } el.hidden = false;
   // just above your own cards, clear of the controls on either side
   const F = $('#felt').getBoundingClientRect(), m = $('.seat.me .hole')?.getBoundingClientRect(); if (!m) return;
@@ -359,14 +361,18 @@ function shutRx() { rxOn = false; $('[data-rx]')?.setAttribute('aria-expanded', 
 $('#rx').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; if ('x' in b.dataset) return shutRx(); if (b.dataset.e) return react(b.dataset.e);
   // on a phone only the current pick shows, so tapping it moves on to the next player
+  if (!potIn(mine())) return toast('You’re not in this pot, so you can’t throw at others.');
   const all = [mine().pid, ...S.seats.filter(s => s !== mine()).map(s => s.pid)]; rxTo = $('#rx').classList.contains('thin') ? all[(all.indexOf(rxTo) + 1) % all.length] : b.dataset.to; openRx();
 });
 addEventListener('keydown', e => { if (e.key === 'Escape' && !dlg && rxOn) { shutRx(); $('[data-rx]')?.focus(); } });
 // Your own shows straight away; everyone else gets it with their next update
 async function react(e) {
   const me = mine(), now = Date.now(); if (!me || now - rxWait < 190) return; rxWait = now;
+  // ten in any ten seconds, the same as the server allows
+  while (rxSent.length && now - rxSent[0] > 10200) rxSent.shift(); if (rxSent.length >= 10) return toast(`Slow down. You can react again in ${Math.ceil((10200 - now + rxSent[0]) / 1000)} s.`);
+  if (rxTo !== me.pid && !potIn(me)) rxTo = me.pid; rxSent.push(now);
   const to = rxTo, tag = now.toString(36) + Math.random().toString(36).slice(2, 8); rxMine.add(tag); toss(e, me.pid, to);
-  try { await rpc('table_react', { k: KEY, a: { e, to, tag } }); } catch (x) { if (!/^Slow down/.test(x.message)) toast(x.http ? x.message : 'Can’t reach the table. Check your connection.'); }
+  try { await rpc('table_react', { k: KEY, a: { e, to, tag } }); } catch (x) { toast(x.http ? x.message : 'Can’t reach the table. Check your connection.'); }
 }
 function caught(list, first) {
   let n = 0; for (const r of list) { if (r.id <= rxLast) continue; rxLast = r.id; if (r.m != null) { said(r, first); continue; } if (first || rxMine.delete(r.tag) || pref.react === 'off' || document.hidden) continue; setTimeout(() => S && toss(r.e, r.from, r.to), n++ * Math.min(90, 420 / list.length)); }   // a burst arrives together, so spread it out
@@ -492,7 +498,7 @@ function recapHTML() {
   return `<p class="mut">${esc(d.date)} · ${headline(d)}</p><table>${d.rs.map(x => `<tr><td>${esc(x.name)}</td><td class="n ${x.p > 0 ? 'up' : x.p < 0 ? 'dn' : ''}">${sgn(x.p)}</td></tr>`).join('')}</table>
   <ul class="rcl">${d.L.map(([i, t, x]) => `<li><span>${i}</span><div><b>${t}</b>${esc(x)}</div></li>`).join('')}</ul>
   <h3>Settle up</h3>${d.pays.length ? `<ul class="pays">${d.pays.map(p => `<li>${esc(p.from)} → ${esc(p.to)} <b class="n">${gbp(p.amt)}</b></li>`).join('')}</ul>` : '<p class="mut">Everyone broke even. Nothing to pay.</p>'}
-  <div class="ch"><button class="pri" data-copy="1">Copy for Discord</button>${S.me.watch ? '' : `<a class="btnlink" href="${esc($('#ledger').href)}#tonight">Open the ledger</a>`}</div>`;
+  <div class="ch"><button class="pri" data-copy="1">Copy for Discord</button>${S.me.watch ? '' : `<a class="btnlink" target="_blank" rel="noopener" href="${esc($('#ledger').href)}#tonight">Open the ledger</a>`}</div>`;
 }
 
 /* ---------- your controls ---------- */

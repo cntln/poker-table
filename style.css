@@ -332,3 +332,4 @@ body:not(.mini) #chatLog{padding-right:36px}#chat.small{background:rgba(13,13,16
 [data-face=classic]{--cf:CardClassic}[data-face=tall]{--cf:CardTall}[data-face=rounded]{--cf:CardRounded}
 [data-face=classic] .c{letter-spacing:-.03em}[data-face=tall] .c{font-size:calc(var(--w)*.54)}
 .smp{font:800 20px/1 Outfit,sans-serif;font-variant-numeric:lining-nums;background:#fff;color:#14151a;border-radius:5px;padding:4px 7px;margin-right:9px}.f-classic{font-family:CardClassic,serif}.f-tall{font-family:CardTall,sans-serif}.f-rounded{font-family:CardRounded,sans-serif}
+.rxn{align-self:center;font-size:13px;color:var(--mut)}

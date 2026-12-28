@@ -993,16 +993,20 @@ end $$;
 
 -- Throw an emoji at someone at the table, or show one over your own name
 create or replace function public.table_react(k text, a jsonb) returns boolean language plpgsql volatile security definer set search_path = '' as $$
-declare me jsonb := holdem.who(k); my text; at_ text := a->>'to'; e_ text := a->>'e';
+declare me jsonb := holdem.who(k); my text; at_ text := a->>'to'; e_ text := a->>'e'; ago timestamptz;
 begin
   if me is null then raise exception 'Open your personal link to sign in.' using errcode = '28000'; end if;
   my := case when me->>'role' = 'admin' then (select host_pid from holdem.game) when me->>'role' = 'watch' then null else me->>'pid' end;
   if my is null or not exists (select 1 from holdem.seats where pid = my) then raise exception 'Take a seat to send reactions.'; end if;
   if e_ is null or e_ <> all (array['😂','👏','🔥','😭','😡','🤡','🍅','💩','🐟','❤️','🍀','👋']) then raise exception 'Pick one of the reactions.'; end if;
   if at_ is null or not exists (select 1 from holdem.seats where pid = at_) then raise exception 'They''ve left the table.'; end if;
+  if at_ <> my and (select phase from holdem.game) <> 'idle' and not exists (select 1 from holdem.seats where pid = my and in_hand and not folded) then
+    raise exception 'You''re not in this pot, so you can only react over your own name.'; end if;
   perform pg_advisory_xact_lock(7301);                            -- in order, so nobody's screen skips one
   delete from holdem.react where t < clock_timestamp() - interval '1 minute';
-  if (select count(*) from holdem.react where pid = my and t > clock_timestamp() - interval '5 seconds') >= 30 then raise exception 'Slow down a little.'; end if;
+  -- ten in any ten seconds, then you wait for the oldest to drop out
+  select t into ago from holdem.react where pid = my order by id desc offset 9 limit 1;
+  if ago > clock_timestamp() - interval '10 seconds' then raise exception 'Slow down. You can react again in % s.', greatest(1, ceil(10 - extract(epoch from clock_timestamp() - ago))::int); end if;
   insert into holdem.react (pid, at, e, tag) values (my, at_, e_, left(a->>'tag', 40));
   return true;
 end $$;
