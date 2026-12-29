@@ -333,3 +333,15 @@ body:not(.mini) #chatLog{padding-right:36px}#chat.small{background:rgba(13,13,16
 [data-face=classic] .c{letter-spacing:-.03em}[data-face=tall] .c{font-size:calc(var(--w)*.54)}
 .smp{font:800 20px/1 Outfit,sans-serif;font-variant-numeric:lining-nums;background:#fff;color:#14151a;border-radius:5px;padding:4px 7px;margin-right:9px}.f-classic{font-family:CardClassic,serif}.f-tall{font-family:CardTall,sans-serif}.f-rounded{font-family:CardRounded,sans-serif}
 .rxn{align-self:center;font-size:13px;color:var(--mut)}
+
+/* main and side pots, each with who's in it, then who won it */
+.pots{display:flex;flex-wrap:wrap;gap:6px 8px;justify-content:center;max-width:min(46cqw,640px)}.pots>div{background:rgba(0,0,0,.62);border:1px solid rgba(255,255,255,.18);border-radius:10px;padding:4px 12px;font-size:15px;line-height:1.3;color:#e2e3ea}
+.pots i,.cap i{font-style:normal;color:#c3c5cf}.pots b,.cap b{color:#fff}.pots .n{color:var(--hi);margin:0 3px}.pots em,.cap em{font-style:normal;color:#c3c5cf}.pots.won{flex-direction:column;align-items:stretch;gap:4px}.pots.won em,.cap em{margin-left:6px}.pots.won>div{transition:border-color .2s,background .2s}.pots.won .now{border-color:var(--hi);background:rgba(43,36,18,.94)}
+@container (max-width:760px){.pots{max-width:56cqw;gap:3px;flex-direction:column;align-items:center}.pots>div{font-size:12px;padding:2px 8px;border-radius:8px}#mid:has(.pots:not(.won)) .pot{font-size:15px;padding:1px 10px}#mid:has(.pots){gap:4px}}
+#mid:has(.pots.won) .used,#mid:has(.pots.won) .msg:empty{display:none}
+@container (max-width:760px){#mid .pots.won{order:-1;gap:3px;align-items:center}#mid:has(.pots.won) .potrow{display:none}.pots.won em{display:none}}
+@container (max-width:760px){#mid:has(.pots.won) .c.hit{transform:none}}.cap:has(i){font-size:14.5px}@container (max-width:760px){.cap:has(i){font-size:11.5px}.cap em{display:none}}
+#mid .msg.ask{background:#ffc247;color:#1d1400;border-radius:12px;padding:6px 14px;font-weight:700}#bar.ask2{border-color:var(--hi);box-shadow:0 0 0 3px color-mix(in srgb,var(--hi) 45%,transparent),0 12px 34px rgba(0,0,0,.6)}
+@container (max-width:760px){#mid .msg.ask{order:-1;max-width:none;font-size:13.5px;padding:4px 10px;white-space:nowrap}#mid:has(.msg.ask) .potrow{display:none}}
+@media(max-width:760px),(max-height:480px){#bar .size .amt{width:112px;font-size:17px;padding:0 9px}}
+#mid .shuf{pointer-events:auto;min-height:44px;padding:0 20px;font-size:16px;margin-top:6px}
