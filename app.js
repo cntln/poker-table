@@ -494,6 +494,28 @@ function even(rs) {
   let d = rs.reduce((a, r) => a + r.p, 0); const by = [...rs].sort((a, b) => Math.abs(b.p) - Math.abs(a.p) || (a.name < b.name ? -1 : 1));
   for (let i = 0; d && by.length; i = (i + 1) % by.length) { const s = Math.sign(d); by[i].p -= s; d -= s; } return rs;
 }
+// How the cards fell, from hands that went to a showdown, since those are the only ones where everyone's cards are known.
+// Luck is what somebody won compared with what their hand was worth on the flop, so good cards alone don't count, only beating the odds
+const FAVE = .75;   // a bad beat here is losing after being at least a 75% favourite on the flop or turn
+function luck(r) {
+  const P = {}, at = n => P[n] ||= { name: n, gain: 0, river: 0, beats: 0, lost: 0, seen: 0, won: 0 };
+  for (const h of r.hands) {
+    const Q = h.seats; if (!Q || Q.length < 2 || !h.result.showdown) continue;
+    const boards = (h.two ? h.board2 ? [h.board, h.board2] : [] : [h.board]).filter(b => b && b.length === 5); if (!boards.length) continue;
+    const beat = new Set(), took = new Set(), hs = Q.map(s => s.cards);
+    for (const b of boards) {
+      const fl = odds(hs, b.slice(0, 3)), tu = odds(hs, b.slice(0, 4)), end = odds(hs, b), was = hs.map(c => power([...c, ...b.slice(0, 4)])), top = Math.max(...was);
+      Q.forEach((s, i) => { if (end[i]) took.add(i); if (end[i] === 1 && was[i] < top) at(s.name).river++; if (!end[i] && Math.max(fl[i], tu[i]) >= FAVE) beat.add(i); });
+      for (const p of h.result.pots) {
+        const E = Q.map((s, i) => i).filter(i => p.elig.includes(Q[i].seat)); if (E.length < 2 || E.length !== p.elig.length) continue;
+        const all = E.length === Q.length, f = all ? fl : odds(E.map(i => hs[i]), b.slice(0, 3)), e = all ? end : odds(E.map(i => hs[i]), b);
+        E.forEach((i, k) => { at(Q[i].name).gain += p.amt / boards.length * (e[all ? i : k] - f[all ? i : k]); });
+      }
+    }
+    Q.forEach((s, i) => { const x = at(s.name); x.seen++; if (took.has(i)) x.won++; if (beat.has(i)) { x.beats++; x.lost += s.in; } });
+  }
+  return Object.values(P);
+}
 function digest(r) {
   if (r.digest) return r.digest; const nm = Object.fromEntries(r.session.map(x => [x.pid, x.name])), store = {}, won = {}; let big = null, beat = null;
   const rs = r.session.map(x => ({ name: x.name, p: Math.round(x.now * r.rate) - Math.round(x.bought * r.rate) })); even(rs).sort((a, b) => b.p - a.p);
@@ -506,6 +528,10 @@ function digest(r) {
   const mins = r.started && r.ended ? Math.max(1, Math.round((r.ended - r.started) / 60000)) : 0, L = [], pc = x => Math.round(x * 100) + '%';
   if (big && big.pot) { const W = big.h.result.wins; L.push(['🏆', 'Biggest pot', `${[...new Set(W.map(w => w.name))].join(' and ')}, ${gbp(Math.round(big.pot * r.rate))}${W.length === 1 && W[0].hand ? ' with ' + W[0].hand.toLowerCase() : ''}`]); }
   if (beat) L.push(['💔', 'Worst beat', `${beat.name} ${beat.say} and lost a ${gbp(Math.round(beat.pot * r.rate))} pot`]);
+  const lk = luck(r), times = n => n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`;
+  const lucky = lk.slice().sort((a, b) => b.gain - a.gain)[0], sad = lk.filter(x => x.beats).sort((a, b) => b.beats - a.beats || b.lost - a.lost)[0];
+  if (lucky && Math.round(lucky.gain * r.rate) > 0) L.push(['🍀', 'Luckiest', `${lucky.name}, won ${gbp(Math.round(lucky.gain * r.rate))} more than the odds said${lucky.river ? `, coming from behind on the river ${times(lucky.river)}` : ''}. Had the best hand in ${lucky.won} of ${lucky.seen} showdowns`]);
+  if (sad) L.push(['😭', 'Most bad beats', `${sad.name}, lost ${times(sad.beats)} as a big favourite`]);
   if (most) L.push(['🔥', 'Most hands won', `${most[0]} (${most[1]})`]);
   if (st.length > 1) { const a = top('v', 1), b = top('v', -1), c = top('f', 1); L.push(['🎲', 'Loosest', `${a.name}, played ${pc(a.v)} of hands`], ['🧊', 'Tightest', `${b.name}, played ${pc(b.v)}`], ['⚔️', 'Most aggressive', `${c.name}, raised ${pc(c.f)}`]); }
   return r.digest = { rs, L, pays: settle(rs, r.mode, r.banker), hands: r.hands.length ? r.hands.at(-1).no : 0, time: mins ? `${mins >= 60 ? Math.floor(mins / 60) + 'h ' : ''}${mins % 60}m` : '', pot: r.session.reduce((a, x) => a + Math.round(x.bought * r.rate), 0), date: new Date(r.started || r.ended || Date.now()).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/London' }) };

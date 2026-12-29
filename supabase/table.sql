@@ -994,7 +994,7 @@ create or replace function holdem.recap() returns jsonb language sql stable set 
     'session', coalesce((select jsonb_agg(jsonb_build_object('pid', x.pid, 'name', x.name, 'buys', cardinality(x.buys), 'bought', (select coalesce(sum(b), 0) from unnest(x.buys) b),
       'now', x.cashed + coalesce((select s.stack + s.pending + case when g.phase in ('idle', 'done') then 0 else s.total end from holdem.seats s where s.pid = x.pid), 0)) order by x.ord) from holdem.session x), '[]'),
     'stats', coalesce((select jsonb_object_agg(pid, jsonb_build_array(hands, vpip, pfr, chances, threes)) from holdem.stats where scope = 'now'), '{}'),
-    'hands', coalesce((select jsonb_agg(jsonb_build_object('no', no, 'board', board, 'two', cardinality(board2) > 0, 'result', result,
+    'hands', coalesce((select jsonb_agg(jsonb_build_object('no', no, 'board', board, 'two', cardinality(board2) > 0, 'board2', board2, 'result', result,
       'seats', case when (result->>'showdown')::boolean then (select jsonb_agg(e) from jsonb_array_elements(seats) e where e->'cards' <> 'null' and not (e->>'folded')::boolean) end) order by no) from holdem.hands), '[]'))
   from holdem.game g cross join poker.config c left join poker.nights n on n.id = g.night
 $$;
