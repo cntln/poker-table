@@ -128,6 +128,7 @@ end $$;
 -- the last session sent to the ledger, kept so its recap can still be read
 create table if not exists holdem.recaps (id int primary key default 1 check (id = 1), data jsonb not null);
 alter table holdem.recaps enable row level security;
+alter table poker.nights add column if not exists report jsonb;              -- the highlights of a game, kept with it in the ledger
 -- a full copy of any session that was cleared without being sent, so the host can bring it back. The last ten are kept
 create table if not exists holdem.cleared (id bigint generated always as identity primary key, t timestamptz not null default clock_timestamp(), data jsonb not null);
 alter table holdem.cleared enable row level security;
@@ -673,6 +674,7 @@ begin
     'cleared', case when host and not exists (select 1 from holdem.session) then (select jsonb_agg(jsonb_build_object('id', c.id, 't', (extract(epoch from c.t) * 1000)::bigint, 'hands', c.data->'no',
       'who', (select string_agg(x->>'name', ', ' order by x->>'ord') from jsonb_array_elements(c.data->'session') x),
       'pot', (select coalesce(sum(b::int), 0) from jsonb_array_elements(c.data->'session') x, jsonb_array_elements_text(x->'buys') b)) order by c.id desc) from holdem.cleared c) end,
+    'sent', g.sent_night,
     'ledger_live', case when host or my = any(g.cohosts) then exists (select 1 from poker.nights where status = 'live' and id is distinct from g.night) end,
     'hands', coalesce((select jsonb_agg(jsonb_build_object('no', h.no, 'board', h.board, 'board2', h.board2, 'seats', h.seats, 'result', h.result) order by h.no desc)
       from (select * from holdem.hands order by no desc limit 12) h), '[]'));
@@ -920,6 +922,7 @@ begin
         from holdem.session x where cardinality(x.buys) > 0 or x.cashed <> 0;   -- someone with chips but no buy-in left still counts
       insert into poker.log (night_id, text) values (nid, 'Final stacks sent over from the poker table');
       update poker.nights set locked = false where id = nid;
+      update poker.nights set report = holdem.report(a->'report') where id = nid;
       saved := holdem.close_night(nid, a->'pays');
       update holdem.game set sent_night = nid where true;
       update poker.config set rev = rev + 1 where true;
@@ -967,6 +970,12 @@ end $$;
 
 -- Saves the ledger game as finished, the same as pressing save over there. Payments come from the sender's screen, so they're
 -- checked against everyone's result first. If they don't match, the game is just left open for the host to check
+-- The highlights come from the host's screen, so they're cut down to plain lines of a sensible length before being kept
+create or replace function holdem.report(r jsonb) returns jsonb language sql immutable set search_path = '' as $$
+  select jsonb_build_object('head', left(coalesce(r->>'head', ''), 120), 'lines', jsonb_agg(jsonb_build_array(left(x->>0, 16), left(x->>1, 40), left(x->>2, 300)) order by o))
+  from jsonb_array_elements(case when jsonb_typeof(r->'lines') = 'array' then r->'lines' else '[]' end) with ordinality q(x, o)
+  where o <= 16 and jsonb_typeof(x) = 'array' and x->>1 <> '' and x->>2 <> '' having count(*) > 0
+$$;
 create or replace function holdem.close_night(nid text, pays jsonb) returns boolean language plpgsql volatile set search_path = '' as $$
 declare n poker.nights; slack int;
 begin

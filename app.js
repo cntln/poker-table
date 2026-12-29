@@ -52,7 +52,8 @@ let whole = false;
 function take(v) {
   if (!v || (S && v.rev < S.rev)) return;
   if (!v.hands) { if (!S || S.hh !== v.hh) { whole = true; return; } v.hands = S.hands; } else if (v.hh == null && S && S.hh && JSON.stringify(v.hands) === JSON.stringify(S.hands)) v.hh = S.hh;
-  whole = false; const wait = S ? events(S, v) : 0; S = v; skew = v.now - Date.now(); sndWait = wait; draw(); sndWait = 0;
+  whole = false; const wait = S ? events(S, v) : 0; const over = S && v.sent && v.sent !== S.sent; S = v; skew = v.now - Date.now(); sndWait = wait; draw(); sndWait = 0;
+  if (over) showRecap();   // the game has just been sent to the ledger, so everyone gets the report
 }
 function noLink(changed) { S = null; $('#felt').hidden = true; $('#bar').innerHTML = `<h2>${changed ? 'That link has changed' : 'Open your personal link first'}</h2><p class="hint">It’s the same link you use for the ledger. Open it once on this device, or ask the host for your current one.</p>`; sync('Not signed in', 1); }
 // Browsers slow a hidden tab's timers to as little as once a minute, which would miss your turn while you're in Discord. A worker's timer isn't slowed.
@@ -530,7 +531,7 @@ function digest(r) {
   if (beat) L.push(['💔', 'Worst beat', `${beat.name} ${beat.say} and lost a ${gbp(Math.round(beat.pot * r.rate))} pot`]);
   const lk = luck(r), times = n => n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`;
   const lucky = lk.slice().sort((a, b) => b.gain - a.gain)[0], sad = lk.filter(x => x.beats).sort((a, b) => b.beats - a.beats || b.lost - a.lost)[0];
-  if (lucky && Math.round(lucky.gain * r.rate) > 0) L.push(['🍀', 'Luckiest', `${lucky.name}, won ${gbp(Math.round(lucky.gain * r.rate))} more than the odds said${lucky.river ? `, coming from behind on the river ${times(lucky.river)}` : ''}. Had the best hand in ${lucky.won} of ${lucky.seen} showdowns`]);
+  if (lucky && Math.round(lucky.gain * r.rate) > 0) L.push(['🍀', 'Luckiest', `${lucky.name}, won ${gbp(Math.round(lucky.gain * r.rate))} more than the odds said${lucky.river ? `, coming from behind on the river ${times(lucky.river)}` : ''}. Had the best hand in ${lucky.won} of ${lucky.seen} showdown${lucky.seen === 1 ? "" : "s"}`]);
   if (sad) L.push(['😭', 'Most bad beats', `${sad.name}, lost ${times(sad.beats)} as a big favourite`]);
   if (most) L.push(['🔥', 'Most hands won', `${most[0]} (${most[1]})`]);
   if (st.length > 1) { const a = top('v', 1), b = top('v', -1), c = top('f', 1); L.push(['🎲', 'Loosest', `${a.name}, played ${pc(a.v)} of hands`], ['🧊', 'Tightest', `${b.name}, played ${pc(b.v)}`], ['⚔️', 'Most aggressive', `${c.name}, raised ${pc(c.f)}`]); }
@@ -694,9 +695,9 @@ $('#dlg').addEventListener('click', async e => {
   if (b.dataset.copy) { try { await navigator.clipboard.writeText(recapText(recap)); toast('Copied. Paste it into Discord.'); } catch { toast('Your browser blocked copying.'); } return; }
   const d = b.dataset.d; if (!d) return; if (d === 'x') return shut(); if (d === 'recap') return showRecap(); if (d === 'no') { ask = null; return openDlg('host'); }
   // sending also saves the game over there, so it takes along who pays who
-  let pays; if (d === 'to_ledger') { b.disabled = true; try { const r = await rpc('table_recap', { k: KEY }); if (r) pays = digest(r).pays; } catch {} }
-  const ok = await send(d === 'to_ledger' ? { type: d, pays } : d === 'cohost' ? { type: 'cohost', on: b.dataset.on === '1', pid: b.dataset.pid || $('#coPick').value } : d === 'link' ? { type: 'link', on: !S.link_on } : d === 'bomb' ? { type: 'bomb', on: !S.game.bomb_next } : d === 'bring_back' ? { type: d, id: +b.dataset.id } : { type: d, pid: b.dataset.pid }); if (!ok) return;
-  if (d === 'to_ledger') { toast(S.saved ? 'Sent to the ledger and saved.' : 'Sent to the ledger. Check it and save it over there.'); showRecap(); } else if (d === 'leave') shut(); else if (d === 'clear') { shut(); toast('Table cleared. A copy is in Host if you need it back.'); } else if (d === 'bring_back') { ask = null; openDlg('host'); toast('Game brought back.'); } else toast(d === 'bomb' ? (S.game.bomb_next ? 'The next hand is a bomb pot.' : 'Bomb pot cancelled.') : d === 'link' ? (S.link ? 'Linked to the ledger.' : 'The ledger link is off.') : d === 'watch_link' ? 'New spectator link made. The old one has stopped working.' : 'Done.');
+  let pays, report; if (d === 'to_ledger') { b.disabled = true; try { const r = await rpc('table_recap', { k: KEY }); if (r) { const g = digest(r); pays = g.pays; report = { head: headline(g), lines: g.L }; } } catch {} }
+  const ok = await send(d === 'to_ledger' ? { type: d, pays, report } : d === 'cohost' ? { type: 'cohost', on: b.dataset.on === '1', pid: b.dataset.pid || $('#coPick').value } : d === 'link' ? { type: 'link', on: !S.link_on } : d === 'bomb' ? { type: 'bomb', on: !S.game.bomb_next } : d === 'bring_back' ? { type: d, id: +b.dataset.id } : { type: d, pid: b.dataset.pid }); if (!ok) return;
+  if (d === 'to_ledger') { toast(S.saved ? 'Sent to the ledger and saved.' : 'Sent to the ledger. Check it and save it over there.'); if (dlg !== 'recap') showRecap(); } else if (d === 'leave') shut(); else if (d === 'clear') { shut(); toast('Table cleared. A copy is in Host if you need it back.'); } else if (d === 'bring_back') { ask = null; openDlg('host'); toast('Game brought back.'); } else toast(d === 'bomb' ? (S.game.bomb_next ? 'The next hand is a bomb pot.' : 'Bomb pot cancelled.') : d === 'link' ? (S.link ? 'Linked to the ledger.' : 'The ledger link is off.') : d === 'watch_link' ? 'New spectator link made. The old one has stopped working.' : 'Done.');
 });
 // One ticket per buy-in window: if the reply gets lost and you press again, the server knows it's the same buy-in
 const ticket = f => f.dataset.req ??= Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
