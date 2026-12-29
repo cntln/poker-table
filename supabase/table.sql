@@ -113,6 +113,7 @@ create table if not exists holdem.chat (id bigint primary key default nextval('h
 alter table holdem.chat enable row level security;
 revoke all on holdem.chat from public, anon, authenticated;
 alter table holdem.game add column if not exists gone text[] not null default '{}',       -- players whose connection has dropped
+  add column if not exists shuffled boolean not null default false,                        -- seats can be drawn at random once, before the first hand
   add column if not exists cohosts text[] not null default '{}';                           -- players trusted to run the table
 alter table holdem.seats add column if not exists graced boolean not null default false,   -- has had the extra time for a dropped connection this hand
   add column if not exists dropped boolean not null default false;                          -- sat out because the connection dropped, so comes straight back in
@@ -420,7 +421,7 @@ end $$;
 create or replace function holdem.finish() returns void language plpgsql volatile set search_path = '' as $$
 declare
   g holdem.game; live int; lvl int; prev int := 0; amt int; elig int[]; win int[]; best int; share int; odd int; w int; o int;
-  pots jsonb := '[]'; wins jsonb := '{}'; sc jsonb := '{}'; r record; contested boolean; nb int := 1; part int; key text; paid boolean;
+  pots jsonb := '[]'; wins jsonb := '{}'; sc jsonb := '{}'; r record; contested boolean; nb int := 1; part int; key text; paid boolean; took jsonb;
 begin
   select * into g from holdem.game;
   select count(*) into live from holdem.seats where in_hand and not folded;
@@ -442,6 +443,7 @@ begin
     elig := array(select seat from holdem.seats where in_hand and not folded and total >= lvl);
     prev := lvl;
     continue when amt = 0;
+    took := '[]';                                                 -- who won this pot, on each board
     for b in 1..nb loop
       part := case when nb = 1 then amt when b = 1 then amt - amt / 2 else amt / 2 end;
       continue when part = 0;
@@ -450,6 +452,7 @@ begin
         select max((sc ->> (s || '.' || b))::int) into best from unnest(elig) s;
         win := array(select s from unnest(elig) s where (sc ->> (s || '.' || b))::int = best);
       end if;
+      took := took || jsonb_build_array(to_jsonb(win));
       share := part / cardinality(win); odd := part % cardinality(win);
       o := g.button;
       for i in 1..cardinality(win) loop                           -- odd cents go to the first winners left of the dealer
@@ -460,10 +463,11 @@ begin
         end if;
       end loop;
     end loop;
-    if contested then pots := pots || jsonb_build_object('amt', amt, 'elig', to_jsonb(elig)); end if;
+    if contested then pots := pots || jsonb_build_object('amt', amt, 'elig', to_jsonb(elig), 'win', took); end if;
   end loop;
   update holdem.game set phase = 'done', turn = null, deadline = null, runout = false, rit_open = false, deck = '{}',
-    next_at = clock_timestamp() + case when live > 1 and g.bomb then interval '16 seconds' when live > 1 and nb = 2 then interval '12 seconds' when live > 1 then interval '7 seconds' else interval '5 seconds' end,
+    next_at = clock_timestamp() + case when live > 1 and g.bomb then interval '16 seconds' when live > 1 and nb = 2 then interval '12 seconds' when live > 1 then interval '9 seconds' else interval '5 seconds' end
+      + case when live > 1 and not g.bomb then interval '2 seconds' * least(greatest(jsonb_array_length(pots) - 1, 0), 2) else interval '0' end,   -- longer to read when there are side pots
     result = jsonb_build_object('twice', g.twice, 'bb', g.bb, 'showdown', live > 1, 'pots', pots, 'wins', (
       select coalesce(jsonb_agg(jsonb_build_object('seat', s.seat, 'pid', s.pid, 'name', s.name, 'amt', (x.value #>> '{}')::int,
         'board', case when nb = 2 then split_part(x.key, '.', 2)::int end,
@@ -522,7 +526,7 @@ begin
   update holdem.seats set shown = true where in_hand and not folded;
   -- the first time, if everyone all in is here to answer, ask whether to run it twice
   if g.rit and not g.runout and not g.bomb and not exists (select 1 from holdem.seats where in_hand and not folded and (away or leaving)) then
-    update holdem.game set runout = true, rit_open = true, rit_yes = '{}', turn = null, deadline = null, next_at = clock_timestamp() + interval '9 seconds' where true;
+    update holdem.game set runout = true, rit_open = true, rit_yes = '{}', turn = null, deadline = null, next_at = clock_timestamp() + interval '2 minutes' where true;   -- stays up until they answer; two minutes only so one person can't freeze the table
     return;
   end if;
   update holdem.game set runout = true, turn = null, deadline = null, next_at = clock_timestamp() + interval '2.5 seconds' where true;
@@ -556,7 +560,7 @@ begin
     -- a short all-in doesn't let players who have already acted raise again
     if p.moved and g.cur_bet - p.bet < g.min_raise then raise exception 'You can only call or fold here.'; end if;
     full_raise := amt - g.cur_bet >= g.min_raise;
-    if not full_raise and amt < p.bet + p.stack then raise exception 'The smallest raise is to $%.', to_char((g.cur_bet + g.min_raise) / 100.0, 'FM9999990.00'); end if;
+    if not full_raise and amt < p.bet + p.stack then raise exception 'The smallest raise is to $%.', to_char((g.cur_bet + g.min_raise) / 100.0, 'FM999,999,990.00'); end if;
     perform holdem.put(s, amt - p.bet);
     update holdem.seats set acted = (seat = s) where in_hand and not folded;
     update holdem.seats set moved = true, last = case when stack = 0 then 'All in' when g.cur_bet = 0 then 'Bet' else 'Raise' end where seat = s;
@@ -601,6 +605,10 @@ begin
     update holdem.seats set away = true, dropped = dropped or (not away and p.pid = any(holdem.unreachable())) where seat = g.turn;
     perform holdem.move(g.turn, case when p.bet >= g.cur_bet then 'check' else 'fold' end, null);
     return true;
+  -- somebody who still has to choose has gone: run it once rather than keep everyone waiting
+  elsif g.runout and g.rit_open and exists (select 1 from holdem.seats s left join holdem.seen n using (pid) where s.in_hand and not s.folded and not (s.pid = any(g.rit_yes))
+      and (s.away or s.leaving or n.t < clock_timestamp() - interval '25 seconds')) then
+    update holdem.game set rit_open = false, next_at = clock_timestamp() + interval '1 second' where true; return true;
   elsif g.runout and g.next_at < clock_timestamp() then perform holdem.next_street(); return true;
   elsif g.phase = 'done' and g.next_at < clock_timestamp() then
     perform holdem.tidy();
@@ -644,7 +652,7 @@ begin
     'game', jsonb_build_object('up_mins', g.up_mins, 'up_how', g.up_how, 'up_at', (extract(epoch from g.up_at) * 1000)::bigint, 'up_next', holdem.next_blinds(g.sb, g.bb, g.up_how)) || jsonb_build_object('sb', g.sb, 'bb', g.bb, 'buy_in', g.buy_in, 'cap', g.cap, 'turn_secs', g.turn_secs, 'running', g.running, 'no', g.hand_no,
       'phase', g.phase, 'runout', g.runout, 'button', g.button, 'turn', g.turn, 'cur_bet', g.cur_bet, 'min_raise', g.min_raise, 'board', g.board,
       'deadline', (extract(epoch from g.deadline) * 1000)::bigint, 'result', g.result, 'acts', g.acts,
-      'started', (extract(epoch from g.started) * 1000)::bigint, 'twice', g.twice, 'rit', g.rit, 'bank_n', g.bank_n, 'bomb', g.bomb, 'bomb_next', g.bomb_next, 'bomb_pct', g.bomb_pct, 'bomb_ante', g.bomb_ante, 'board2', g.board2,
+      'started', (extract(epoch from g.started) * 1000)::bigint, 'twice', g.twice, 'shuffled', g.shuffled, 'rit', g.rit, 'bank_n', g.bank_n, 'bomb', g.bomb, 'bomb_next', g.bomb_next, 'bomb_pct', g.bomb_pct, 'bomb_ante', g.bomb_ante, 'board2', g.board2,
       'match', g.match, 'squid', g.squid, 'squid_bb', g.squid_bb, 'squid_each', g.squid_each, 'marks', g.marks),
     'back', case when p.seat is null then coalesce((select cashed from holdem.session where pid = my), 0) else 0 end,
     'seats', coalesce((select jsonb_agg(jsonb_build_object('seat', s.seat, 'pid', s.pid, 'name', s.name, 'stack', s.stack, 'pending', s.pending, 'away', s.away, 'gone', s.pid = any(g.gone),
@@ -687,7 +695,7 @@ begin
     update holdem.game set gone = holdem.unreachable(), rev = rev + 1 where true;
     select * into g from holdem.game;
   end if;
-  if (g.turn is not null and g.deadline < clock_timestamp()) or ((g.runout or g.phase = 'done') and g.next_at < clock_timestamp())
+  if (g.turn is not null and g.deadline < clock_timestamp()) or (g.rit_open and exists (select 1 from holdem.seats where in_hand and not folded and (away or leaving or pid = any(g.gone)))) or ((g.runout or g.phase = 'done') and g.next_at < clock_timestamp())
      or (g.phase = 'idle' and g.running and (select count(*) from holdem.seats where stack > 0 and not away and not leaving) > 1) then
     perform 1 from holdem.game for update;
     if holdem.tick() then update holdem.game set rev = rev + 1 where true; end if;
@@ -744,10 +752,10 @@ begin
     if back > 0 then amt := 0; end if;
     if back = 0 and (amt is null or amt < g.bb or amt > 10000000) then raise exception 'Buy in for at least the big blind.'; end if;
     select coalesce(sum(b), 0) into prior from holdem.session x, unnest(x.buys) b where x.pid = my;
-    if back = 0 and g.cap > 0 and prior + amt > g.cap then raise exception 'That goes over the $% limit per player.', to_char(g.cap / 100.0, 'FM9999990.00'); end if;
+    if back = 0 and g.cap > 0 and prior + amt > g.cap then raise exception 'That goes over the $% limit per player.', to_char(g.cap / 100.0, 'FM999,999,990.00'); end if;
     if back = 0 and amt > holdem.room(my) then
       if holdem.room(my) < g.bb then raise exception 'You already have as much as the biggest stack.'; end if;
-      raise exception 'Match the stack: the most you can add now is $%.', to_char(holdem.room(my) / 100.0, 'FM9999990.00');
+      raise exception 'Match the stack: the most you can add now is $%.', to_char(holdem.room(my) / 100.0, 'FM999,999,990.00');
     end if;
     select name into nm from poker.players where id = my;
     if nm is null then raise exception 'You aren''t on the player list any more.'; end if;
@@ -790,12 +798,16 @@ begin
   elsif t = 'rit' then
     if not g.rit_open then return holdem.view(me); end if;          -- someone else has already answered for everyone
     if p.seat is null or not p.in_hand or p.folded then raise exception 'Only the players who are all in can choose.'; end if;
+    if not p.pid = any(g.rit_yes) or not coalesce((a->>'yes')::boolean, false) then       -- so everyone sees what each person picked
+      update holdem.game set acts = case when jsonb_array_length(acts) > 11 then acts - 0 else acts end || jsonb_build_array(jsonb_build_object('i', coalesce((acts->-1->>'i')::int, 0) + 1,
+        'no', g.hand_no, 'pid', p.pid, 't', case when coalesce((a->>'yes')::boolean, false) then 'Twice' else 'Once' end, 'auto', false)) where true;
+    end if;
     if coalesce((a->>'yes')::boolean, false) then
       if not p.pid = any(g.rit_yes) then g.rit_yes := g.rit_yes || p.pid; update holdem.game set rit_yes = g.rit_yes where true; end if;
       if not exists (select 1 from holdem.seats where in_hand and not folded and not (pid = any(g.rit_yes))) then
-        update holdem.game set rit_open = false, twice = true, board2 = board, next_at = clock_timestamp() + interval '1.5 seconds' where true;
+        update holdem.game set rit_open = false, twice = true, board2 = board, next_at = clock_timestamp() + interval '2.5 seconds' where true;
       end if;
-    else update holdem.game set rit_open = false, next_at = clock_timestamp() + interval '1 second' where true;
+    else update holdem.game set rit_open = false, next_at = clock_timestamp() + interval '2.5 seconds' where true;
     end if;
 
   elsif t = 'show' then
@@ -805,7 +817,7 @@ begin
     update holdem.game set next_at = greatest(next_at, clock_timestamp() + interval '6 seconds') where true;   -- time for everyone to look
     update holdem.hands h set seats = (select jsonb_agg(case when (e->>'seat')::int = p.seat then e || jsonb_build_object('cards', to_jsonb(p.cards)) else e end order by o) from jsonb_array_elements(h.seats) with ordinality q(e, o)) where h.no = g.hand_no;
 
-  elsif not host and not (coalesce(my = any(g.cohosts), false) and t in ('start', 'pause', 'config', 'blinds', 'extras', 'bomb', 'kick', 'sitout', 'undo_buy', 'to_ledger')) then raise exception 'Only the host can do that.';
+  elsif not host and not (coalesce(my = any(g.cohosts), false) and t in ('start', 'shuffle', 'pause', 'config', 'blinds', 'extras', 'bomb', 'kick', 'sitout', 'undo_buy', 'to_ledger')) then raise exception 'Only the host can do that.';
 
   elsif t = 'cohost' then                                         -- trust a player to run the table, or stop
     if not exists (select 1 from poker.players where id = a->>'pid') then raise exception 'Player not found.'; end if;
@@ -821,6 +833,15 @@ begin
     if (select count(*) from holdem.seats where stack > 0 and not away and not leaving) < 2 then raise exception 'You need at least two players with chips.'; end if;
     update holdem.game set running = true, started = coalesce(started, clock_timestamp()) where true;
     if g.phase = 'idle' then perform holdem.start_hand(); end if;
+  elsif t = 'shuffle' then
+    if g.phase <> 'idle' or g.hand_no > 0 then raise exception 'Seats can only be shuffled before the first hand.'; end if;
+    if g.shuffled then raise exception 'The seats have already been shuffled.'; end if;
+    if (select count(*) from holdem.seats) < 2 then raise exception 'You need at least two people sitting down.'; end if;
+    select jsonb_agg(to_jsonb(s) || jsonb_build_object('seat', s.spot)) into old from (
+      select x.*, (array(select seat from holdem.seats order by seat))[row_number() over (order by gen_random_uuid())] spot from holdem.seats x) s;
+    delete from holdem.seats where true;
+    insert into holdem.seats select * from jsonb_populate_recordset(null::holdem.seats, old);
+    update holdem.game set shuffled = true where true;
   elsif t = 'pause' then update holdem.game set running = false where true;
   elsif t = 'bomb' then update holdem.game set bomb_next = coalesce((a->>'on')::boolean, true) where true;
   elsif t = 'link' then                                           -- turning it on also brings in what's already on the table
@@ -923,7 +944,7 @@ begin
     delete from holdem.stats where scope = 'now';
     update holdem.game set night = null where true;
     delete from holdem.seats where true; delete from holdem.session where true; delete from holdem.hands where true; delete from holdem.track where true;
-    update holdem.game set sb = coalesce(base[1], sb), bb = coalesce(base[2], bb), base = null, up_at = null, started = null, marks = '{}', squid_in = '{}', bomb_next = false, running = false, button = null, hand_no = 0 where true;
+    update holdem.game set sb = coalesce(base[1], sb), bb = coalesce(base[2], bb), base = null, up_at = null, started = null, marks = '{}', squid_in = '{}', bomb_next = false, running = false, button = null, hand_no = 0, shuffled = false where true;
   elsif t = 'bring_back' then                                     -- everyone's chips wait for them: they sit down again, or the host sends it all to the ledger
     select data into old from holdem.cleared where id = (a->>'id')::bigint for update;
     if old is null then raise exception 'That copy has gone.'; end if;
