@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), CFG = window.PG_CONFIG;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // 1,000 rather than 1000, with pennies only when there are some
 const C0 = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 }), C2 = new Intl.NumberFormat('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const money = c => (c % 100 ? C2 : C0).format(c / 100), usd = c => (c < 0 ? '−' : '') + '$' + money(Math.abs(c));
+const money = c => (c % 100 ? C2 : C0).format(c / 100), usd = c => (c < 0 ? '−' : '') + '£' + money(Math.abs(c));
 const cents = v => { const x = parseFloat(String(v).replace(/[^0-9.]/g, '')); return isFinite(x) ? Math.round(x * 100) : null; };
 const RK = '23456789TJQKA', SU = '♣♦♥♠';
 const card = (c, cls = '') => c == null ? `<span class="c back ${cls}" aria-label="Hidden card"></span>` : `<span class="c ${c % 4 === 1 || c % 4 === 2 ? 'r' : ''} s${c % 4} ${cls}">${RK[c >> 2] === 'T' ? '10' : RK[c >> 2]}<i>${SU[c % 4]}\uFE0E</i></span>`;
@@ -554,7 +554,7 @@ function bar() {
   const side = call > 0 ? `<span>${usd(call)} to call</span>` : yours && first ? `<span>You’re first on the ${g.phase}</span>` : live && !yours ? '<span>Pick your move early</span>' : '';
   const on = m => plan && plan.m === m ? 'set' : '', tick = m => on(m) ? '✓ ' : '', verb = raise >= max && live ? 'All in' : g.cur_bet ? 'Raise to' : 'Bet';
   setBar(`<div class="ttlrow"><b>${title}</b>${side}${yours && S.banks ? `<button class="sm tbank" data-a="time" ${busy ? 'disabled' : ''} title="30 more seconds">+30s <span class="n">(${S.banks} left)</span></button>` : ''}</div>
-  <div class="size"><input type="range" id="rng" min="${min}" max="${Math.max(max, min + 1)}" step="1" value="${raise}" aria-label="Bet size" ${lock}><input class="amt n" id="amt" inputmode="decimal" value="${C2.format(raise / 100)}" aria-label="Bet size in dollars" ${lock}></div><div class="pre"><button data-p="${pre(.5)}" ${lock}>½ pot</button><button data-p="${pre(.75)}" ${lock}>¾ pot</button><button data-p="${pre(1)}" ${lock}>Pot</button><button data-p="${max}" ${lock}>All in</button></div>
+  <div class="size"><input type="range" id="rng" min="${min}" max="${Math.max(max, min + 1)}" step="1" value="${raise}" aria-label="Bet size" ${lock}><input class="amt n" id="amt" inputmode="decimal" value="${C2.format(raise / 100)}" aria-label="Bet size in pounds" ${lock}></div><div class="pre"><button data-p="${pre(.5)}" ${lock}>½ pot</button><button data-p="${pre(.75)}" ${lock}>¾ pot</button><button data-p="${pre(1)}" ${lock}>Pot</button><button data-p="${max}" ${lock}>All in</button></div>
   <div class="mvs">${call > 0 || !yours ? `<button class="mv fold ${on('fold')}" data-m="fold" ${off}>${tick('fold')}${call > 0 || !live ? 'Fold' : 'Check or fold'}</button>` : ''}${call > 0 ? `<button class="mv ok ${on('call')}" data-m="call" ${off}>${tick('call')}${call === s.stack ? 'All in' : 'Call'}<small>${usd(call)}</small></button>` : `<button class="mv ok ${on('check')}" data-m="check" ${off}>${tick('check')}Check</button>`}<button class="mv go ${on('raise')}" id="go" data-m="raise" ${live && canRaise() ? off : 'disabled'}>${tick('raise')}${verb}<small>${usd(raise)}</small></button></div>`);
   if (yours && plan && !plan.sent) { plan.sent = true; setTimeout(playPlan, 450); }
 }

@@ -560,7 +560,7 @@ begin
     -- a short all-in doesn't let players who have already acted raise again
     if p.moved and g.cur_bet - p.bet < g.min_raise then raise exception 'You can only call or fold here.'; end if;
     full_raise := amt - g.cur_bet >= g.min_raise;
-    if not full_raise and amt < p.bet + p.stack then raise exception 'The smallest raise is to $%.', to_char((g.cur_bet + g.min_raise) / 100.0, 'FM999,999,990.00'); end if;
+    if not full_raise and amt < p.bet + p.stack then raise exception 'The smallest raise is to £%.', to_char((g.cur_bet + g.min_raise) / 100.0, 'FM999,999,990.00'); end if;
     perform holdem.put(s, amt - p.bet);
     update holdem.seats set acted = (seat = s) where in_hand and not folded;
     update holdem.seats set moved = true, last = case when stack = 0 then 'All in' when g.cur_bet = 0 then 'Bet' else 'Raise' end where seat = s;
@@ -752,10 +752,10 @@ begin
     if back > 0 then amt := 0; end if;
     if back = 0 and (amt is null or amt < g.bb or amt > 10000000) then raise exception 'Buy in for at least the big blind.'; end if;
     select coalesce(sum(b), 0) into prior from holdem.session x, unnest(x.buys) b where x.pid = my;
-    if back = 0 and g.cap > 0 and prior + amt > g.cap then raise exception 'That goes over the $% limit per player.', to_char(g.cap / 100.0, 'FM999,999,990.00'); end if;
+    if back = 0 and g.cap > 0 and prior + amt > g.cap then raise exception 'That goes over the £% limit per player.', to_char(g.cap / 100.0, 'FM999,999,990.00'); end if;
     if back = 0 and amt > holdem.room(my) then
       if holdem.room(my) < g.bb then raise exception 'You already have as much as the biggest stack.'; end if;
-      raise exception 'Match the stack: the most you can add now is $%.', to_char(holdem.room(my) / 100.0, 'FM999,999,990.00');
+      raise exception 'Match the stack: the most you can add now is £%.', to_char(holdem.room(my) / 100.0, 'FM999,999,990.00');
     end if;
     select name into nm from poker.players where id = my;
     if nm is null then raise exception 'You aren''t on the player list any more.'; end if;
