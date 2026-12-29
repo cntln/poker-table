@@ -270,13 +270,13 @@ function power(cs) {
   if (p2 >= 0) return mk(2, p1 * 169 + p2 * 13 + top(all & ~(1 << p1) & ~(1 << p2), 1)); if (p1 >= 0) return mk(1, p1 * 2197 + top(all & ~(1 << p1), 3)); return top(all, 5);
 }
 // Each player's share of the pot on average, over every way the board could finish
-function odds(hands, board, gone = [], seed = 1) {
+function odds(hands, board, gone = [], seed = 1, tries = 12000) {
   const used = new Set([...board, ...gone, ...hands.flat()]), deck = []; for (let c = 0; c < 52; c++) if (!used.has(c)) deck.push(c);
   const eq = hands.map(() => 0); let runs = 0;
   const go = b => { const v = hands.map(h => power([...h, ...b])), m = Math.max(...v), k = v.filter(x => x === m).length; v.forEach((x, i) => { if (x === m) eq[i] += 1 / k; }); runs++; };
   if (board.length < 3) {                                       // too many boards to try them all, so sample; the seed gives everyone the same answer
     let r = seed * 2654435761 >>> 0; const rnd = n => { r = r + 0x6D2B79F5 >>> 0; let t = Math.imul(r ^ r >>> 15, 1 | r); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) % n; };
-    for (let k = 0; k < 12000; k++) { for (let i = 0; i < 5; i++) { const j = i + rnd(deck.length - i), t = deck[i]; deck[i] = deck[j]; deck[j] = t; } go(deck.slice(0, 5)); }
+    for (let k = 0; k < tries; k++) { for (let i = 0; i < 5; i++) { const j = i + rnd(deck.length - i), t = deck[i]; deck[i] = deck[j]; deck[j] = t; } go(deck.slice(0, 5)); }
   } else if (board.length === 5) go(board); else if (board.length === 4) for (const c of deck) go([...board, c]); else for (let i = 0; i < deck.length; i++) for (let j = i + 1; j < deck.length; j++) go([...board, deck[i], deck[j]]);
   return eq.map(x => x / runs);
 }
@@ -496,22 +496,28 @@ function even(rs) {
   for (let i = 0; d && by.length; i = (i + 1) % by.length) { const s = Math.sign(d); by[i].p -= s; d -= s; } return rs;
 }
 // How the cards fell, from hands that went to a showdown, since those are the only ones where everyone's cards are known.
-// Luck is what somebody won compared with what their hand was worth on the flop, so good cards alone don't count, only beating the odds
+// Each time a card is dealt, everyone's share of what's in the pot at that moment moves up or down. That movement is luck: nobody
+// can do anything about it, and it adds up to nothing across the table. What's left when it's taken away is EV
 const FAVE = .75;   // a bad beat here is losing after being at least a 75% favourite on the flop or turn
+function streetPots(tot, live) {                                      // main pot and side pots, from what each seat had in
+  const all = Object.values(tot), lv = [...new Set(live.map(s => tot[s] || 0))].filter(Boolean).sort((a, b) => a - b); let prev = 0;
+  return lv.map((l, k) => { const amt = all.reduce((a, t) => a + Math.max(0, (k === lv.length - 1 ? t : Math.min(t, l)) - prev), 0); prev = l; return { amt, elig: live.filter(s => (tot[s] || 0) >= l) }; });
+}
 function luck(r) {
   const P = {}, at = n => P[n] ||= { name: n, gain: 0, river: 0, beats: 0, lost: 0, seen: 0, won: 0 };
   for (const h of r.hands) {
     const Q = h.seats; if (!Q || Q.length < 2 || !h.result.showdown) continue;
     const boards = (h.two ? h.board2 ? [h.board, h.board2] : [] : [h.board]).filter(b => b && b.length === 5); if (!boards.length) continue;
-    const beat = new Set(), took = new Set(), hs = Q.map(s => s.cards);
+    const beat = new Set(), took = new Set(), hs = Q.map(s => s.cards), live = Q.map(s => s.seat);
     for (const b of boards) {
-      const fl = odds(hs, b.slice(0, 3)), tu = odds(hs, b.slice(0, 4)), end = odds(hs, b), was = hs.map(c => power([...c, ...b.slice(0, 4)])), top = Math.max(...was);
+      const early = h.fell ? Object.values(h.fell[0]).reduce((x, y) => x + y, 0) / (h.result.bb || r.bb || 1) : 0;   // before the flop is a sample, bigger for bigger pots
+      const memo = {}, share = (E, n) => memo[E + '|' + n] ||= odds(E.map(i => hs[i]), b.slice(0, n), [], h.no, Math.round(Math.min(6000, Math.max(300, early * 30))));
+      const move = (pots, from, to) => { for (const p of pots) { const E = Q.map((s, i) => i).filter(i => p.elig.includes(live[i])); if (E.length < 2 || E.length !== p.elig.length) continue;
+        const f = share(E, from), e = share(E, to); E.forEach((i, k) => { at(Q[i].name).gain += p.amt / boards.length * (e[k] - f[k]); }); } };
+      const every = Q.map((s, i) => i), fl = share(every, 3), tu = share(every, 4), end = share(every, 5), was = hs.map(c => power([...c, ...b.slice(0, 4)])), top = Math.max(...was);
       Q.forEach((s, i) => { if (end[i]) took.add(i); if (end[i] === 1 && was[i] < top) at(s.name).river++; if (!end[i] && Math.max(fl[i], tu[i]) >= FAVE) beat.add(i); });
-      for (const p of h.result.pots) {
-        const E = Q.map((s, i) => i).filter(i => p.elig.includes(Q[i].seat)); if (E.length < 2 || E.length !== p.elig.length) continue;
-        const all = E.length === Q.length, f = all ? fl : odds(E.map(i => hs[i]), b.slice(0, 3)), e = all ? end : odds(E.map(i => hs[i]), b);
-        E.forEach((i, k) => { at(Q[i].name).gain += p.amt / boards.length * (e[all ? i : k] - f[all ? i : k]); });
-      }
+      if (h.fell) [[0, 3], [3, 4], [4, 5]].forEach(([from, to], k) => move(streetPots(h.fell[k], live), from, to));
+      else move(h.result.pots, 3, 5);                             // hands from before this was recorded: the final pot against the flop
     }
     Q.forEach((s, i) => { const x = at(s.name); x.seen++; if (took.has(i)) x.won++; if (beat.has(i)) { x.beats++; x.lost += s.in; } });
   }
@@ -519,7 +525,7 @@ function luck(r) {
 }
 function digest(r) {
   if (r.digest) return r.digest; const nm = Object.fromEntries(r.session.map(x => [x.pid, x.name])), store = {}, won = {}; let big = null, beat = null;
-  const rs = r.session.map(x => ({ name: x.name, p: Math.round(x.now * r.rate) - Math.round(x.bought * r.rate) })); even(rs).sort((a, b) => b.p - a.p);
+  const rs = r.session.map(x => ({ pid: x.pid, name: x.name, p: Math.round(x.now * r.rate) - Math.round(x.bought * r.rate) })); even(rs).sort((a, b) => b.p - a.p);
   for (const h of r.hands) {
     const pot = h.result.pots.reduce((a, p) => a + p.amt, 0); if (!big || pot > big.pot) big = { pot, h };
     for (const w of new Set(h.result.wins.map(w => w.name))) won[w] = (won[w] || 0) + 1;
@@ -529,23 +535,24 @@ function digest(r) {
   const mins = r.started && r.ended ? Math.max(1, Math.round((r.ended - r.started) / 60000)) : 0, L = [], pc = x => Math.round(x * 100) + '%';
   if (big && big.pot) { const W = big.h.result.wins; L.push(['🏆', 'Biggest pot', `${[...new Set(W.map(w => w.name))].join(' and ')}, ${gbp(Math.round(big.pot * r.rate))}${W.length === 1 && W[0].hand ? ' with ' + W[0].hand.toLowerCase() : ''}`]); }
   if (beat) L.push(['💔', 'Worst beat', `${beat.name} ${beat.say} and lost a ${gbp(Math.round(beat.pot * r.rate))} pot`]);
-  const lk = luck(r), times = n => n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`;
+  const lk = luck(r); for (const x of rs) { const l = lk.find(y => y.name === x.name); x.luck = l ? Math.round(l.gain * r.rate) : 0; }
+  const times = n => n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`;
   const lucky = lk.slice().sort((a, b) => b.gain - a.gain)[0], sad = lk.filter(x => x.beats).sort((a, b) => b.beats - a.beats || b.lost - a.lost)[0];
   if (lucky && Math.round(lucky.gain * r.rate) > 0) L.push(['🍀', 'Luckiest', `${lucky.name}, won ${gbp(Math.round(lucky.gain * r.rate))} more than the odds said${lucky.river ? `, coming from behind on the river ${times(lucky.river)}` : ''}. Had the best hand in ${lucky.won} of ${lucky.seen} showdown${lucky.seen === 1 ? "" : "s"}`]);
   if (sad) L.push(['😭', 'Most bad beats', `${sad.name}, lost ${times(sad.beats)} as a big favourite`]);
   if (most) L.push(['🔥', 'Most hands won', `${most[0]} (${most[1]})`]);
   if (st.length > 1) { const a = top('v', 1), b = top('v', -1), c = top('f', 1); L.push(['🎲', 'Loosest', `${a.name}, played ${pc(a.v)} of hands`], ['🧊', 'Tightest', `${b.name}, played ${pc(b.v)}`], ['⚔️', 'Most aggressive', `${c.name}, raised ${pc(c.f)}`]); }
-  return r.digest = { rs, L, pays: settle(rs, r.mode, r.banker), hands: r.hands.length ? r.hands.at(-1).no : 0, time: mins ? `${mins >= 60 ? Math.floor(mins / 60) + 'h ' : ''}${mins % 60}m` : '', pot: r.session.reduce((a, x) => a + Math.round(x.bought * r.rate), 0), date: new Date(r.started || r.ended || Date.now()).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/London' }) };
+  return r.digest = { rs, L, ev: lk.length > 0, pays: settle(rs, r.mode, r.banker), hands: r.hands.length ? r.hands.at(-1).no : 0, time: mins ? `${mins >= 60 ? Math.floor(mins / 60) + 'h ' : ''}${mins % 60}m` : '', pot: r.session.reduce((a, x) => a + Math.round(x.bought * r.rate), 0), date: new Date(r.started || r.ended || Date.now()).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/London' }) };
 }
 const headline = d => [`${d.hands} hand${d.hands === 1 ? '' : 's'}`, d.time, `${gbp(d.pot)} bought in`].filter(Boolean).join(' · ');
 function recapText(r) {
-  const d = digest(r), md = s => s.replace(/([\\*_~|>`])/g, '\\$1').replace(/@/g, '@\u200b'), n = x => x.name.replace(/`/g, "'").slice(0, 18), w = Math.max(4, ...d.rs.map(x => n(x).length)), code = '```';
-  return [`**♠ Poker night · ${d.date}**`, headline(d), code, ...d.rs.map(x => n(x).padEnd(w + 2) + sgn(x.p).padStart(9)), code, ...d.L.map(([i, t, x]) => `${i} **${t}:** ${md(x)}`), '', ...(d.pays.length ? ['**Settle up**', ...d.pays.map(p => `${md(p.from)} → ${md(p.to)}  **${gbp(p.amt)}**`)] : ['Everyone broke even. Nothing to pay.'])].join('\n');
+  const d = digest(r), md = s => s.replace(/([\\*_~|>`])/g, '\\$1').replace(/@/g, '@\u200b'), n = x => x.name.replace(/`/g, "'").slice(0, 14), w = Math.max(4, ...d.rs.map(x => n(x).length)), code = '```';
+  return [`**♠ Poker night · ${d.date}**`, headline(d), code, ...(d.ev ? [''.padEnd(w + 1) + 'Result'.padStart(10) + 'Luck'.padStart(10)] : []), ...d.rs.map(x => n(x).padEnd(w + 1) + sgn(x.p).padStart(10) + (d.ev ? sgn(x.luck).padStart(10) : '')), code, ...d.L.map(([i, t, x]) => `${i} **${t}:** ${md(x)}`), '', ...(d.pays.length ? ['**Settle up**', ...d.pays.map(p => `${md(p.from)} → ${md(p.to)}  **${gbp(p.amt)}**`)] : ['Everyone broke even. Nothing to pay.'])].join('\n');
 }
 function recapHTML() {
   if (recap === null) return '<p class="mut">Adding it all up…</p>'; if (!recap || !recap.session || !recap.session.length) return '<p class="mut">Nothing to recap yet. Play a few hands first.</p>';
   const d = digest(recap);
-  return `<p class="mut">${esc(d.date)} · ${headline(d)}</p><table>${d.rs.map(x => `<tr><td>${esc(x.name)}</td><td class="n ${x.p > 0 ? 'up' : x.p < 0 ? 'dn' : ''}">${sgn(x.p)}</td></tr>`).join('')}</table>
+  return `<p class="mut">${esc(d.date)} · ${headline(d)}</p><table class="evt">${d.ev ? '<tr><th>Player</th><th>Result</th><th>Luck</th><th>EV</th></tr>' : ''}${d.rs.map(x => `<tr><td>${esc(x.name)}</td>${(d.ev ? [x.p, x.luck, x.p - x.luck] : [x.p]).map(v => `<td class="n ${v > 0 ? 'up' : v < 0 ? 'dn' : ''}">${sgn(v)}</td>`).join('')}</tr>`).join('')}</table>${d.ev ? '<p class="mut">Luck is how much better or worse the cards fell than the odds. EV is the result with that taken out. Only hands that went to a showdown count.</p>' : ''}
   <ul class="rcl">${d.L.map(([i, t, x]) => `<li><span>${i}</span><div><b>${t}</b>${esc(x)}</div></li>`).join('')}</ul>
   <h3>Settle up</h3>${d.pays.length ? `<ul class="pays">${d.pays.map(p => `<li>${esc(p.from)} → ${esc(p.to)} <b class="n">${gbp(p.amt)}</b></li>`).join('')}</ul>` : '<p class="mut">Everyone broke even. Nothing to pay.</p>'}
   <div class="ch"><button class="pri" data-copy="1">Copy for Discord</button>${S.me.watch ? '' : `<a class="btnlink" target="_blank" rel="noopener" href="${esc($('#ledger').href)}#tonight">Open the ledger</a>`}</div>`;
@@ -695,7 +702,7 @@ $('#dlg').addEventListener('click', async e => {
   if (b.dataset.copy) { try { await navigator.clipboard.writeText(recapText(recap)); toast('Copied. Paste it into Discord.'); } catch { toast('Your browser blocked copying.'); } return; }
   const d = b.dataset.d; if (!d) return; if (d === 'x') return shut(); if (d === 'recap') return showRecap(); if (d === 'no') { ask = null; return openDlg('host'); }
   // sending also saves the game over there, so it takes along who pays who
-  let pays, report; if (d === 'to_ledger') { b.disabled = true; try { const r = await rpc('table_recap', { k: KEY }); if (r) { const g = digest(r); pays = g.pays; report = { head: headline(g), lines: g.L }; } } catch {} }
+  let pays, report; if (d === 'to_ledger') { b.disabled = true; try { const r = await rpc('table_recap', { k: KEY }); if (r) { const g = digest(r); pays = g.pays; report = { head: headline(g), lines: g.L, luck: g.ev ? Object.fromEntries(g.rs.map(x => [x.pid, x.luck])) : null }; } } catch {} }
   const ok = await send(d === 'to_ledger' ? { type: d, pays, report } : d === 'cohost' ? { type: 'cohost', on: b.dataset.on === '1', pid: b.dataset.pid || $('#coPick').value } : d === 'link' ? { type: 'link', on: !S.link_on } : d === 'bomb' ? { type: 'bomb', on: !S.game.bomb_next } : d === 'bring_back' ? { type: d, id: +b.dataset.id } : { type: d, pid: b.dataset.pid }); if (!ok) return;
   if (d === 'to_ledger') { toast(S.saved ? 'Sent to the ledger and saved.' : 'Sent to the ledger. Check it and save it over there.'); if (dlg !== 'recap') showRecap(); } else if (d === 'leave') shut(); else if (d === 'clear') { shut(); toast('Table cleared. A copy is in Host if you need it back.'); } else if (d === 'bring_back') { ask = null; openDlg('host'); toast('Game brought back.'); } else toast(d === 'bomb' ? (S.game.bomb_next ? 'The next hand is a bomb pot.' : 'Bomb pot cancelled.') : d === 'link' ? (S.link ? 'Linked to the ledger.' : 'The ledger link is off.') : d === 'watch_link' ? 'New spectator link made. The old one has stopped working.' : 'Done.');
 });

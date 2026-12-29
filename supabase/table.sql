@@ -81,6 +81,8 @@ do $$ begin
   end if;
 end $$;
 alter table holdem.hands add column if not exists board2 int[] not null default '{}';
+alter table holdem.hands add column if not exists fell jsonb;                -- what each seat had in when the flop, turn and river were dealt
+alter table holdem.game add column if not exists fell jsonb;
 -- what each player had after every hand: {pid: [chips, bought in]}
 create table if not exists holdem.track (no int primary key, t timestamptz not null default clock_timestamp(), s jsonb not null);
 update holdem.game set started = (select min(t) from holdem.hands) where started is null;
@@ -481,8 +483,8 @@ begin
   end if;
   paid := holdem.squid();
   if paid then update holdem.game set next_at = next_at + interval '4 seconds' where true; end if;
-  insert into holdem.hands (no, board, board2, seats, result)
-    select g.hand_no, g.board, g.board2, jsonb_agg(jsonb_build_object('seat', seat, 'name', name, 'in', total, 'stack', stack, 'folded', folded,
+  insert into holdem.hands (no, board, board2, fell, seats, result)
+    select g.hand_no, g.board, g.board2, case when live > 1 and jsonb_array_length(g.fell) = 3 then g.fell end, jsonb_agg(jsonb_build_object('seat', seat, 'name', name, 'in', total, 'stack', stack, 'folded', folded,
       'cards', case when shown then to_jsonb(cards) end) order by seat), (select result from holdem.game)
     from holdem.seats where in_hand
   on conflict (no) do nothing;
@@ -503,6 +505,7 @@ begin
   update holdem.seats set bet = 0, acted = false, moved = false, last = case when folded or stack = 0 then last end where in_hand;
   -- a card is burned before each street, as at a real table
   update holdem.game set board = g.board || g.deck[2:n + 1], board2 = case when g.bomb or g.twice then g.board2 || g.deck[n + 2:2 * n + 1] else '{}' end,
+    fell = case when g.phase = 'preflop' then '[]' else coalesce(g.fell, '[]') end || jsonb_build_array((select jsonb_object_agg(seat, total) from holdem.seats where in_hand)),
     rit_open = false, deck = case when g.bomb or g.twice then g.deck[2 * n + 2:] else g.deck[n + 2:] end, cur_bet = 0, min_raise = g.bb, turn = null, deadline = null,
     phase = case g.phase when 'preflop' then 'flop' when 'flop' then 'turn' else 'river' end where true;
   perform holdem.advance(g.button);
@@ -972,7 +975,9 @@ end $$;
 -- checked against everyone's result first. If they don't match, the game is just left open for the host to check
 -- The highlights come from the host's screen, so they're cut down to plain lines of a sensible length before being kept
 create or replace function holdem.report(r jsonb) returns jsonb language sql immutable set search_path = '' as $$
-  select jsonb_build_object('head', left(coalesce(r->>'head', ''), 120), 'lines', jsonb_agg(jsonb_build_array(left(x->>0, 16), left(x->>1, 40), left(x->>2, 300)) order by o))
+  select jsonb_build_object('head', left(coalesce(r->>'head', ''), 120), 'luck',
+    (select jsonb_object_agg(left(key, 40), round(value::text::numeric)) from (select * from jsonb_each(case when jsonb_typeof(r->'luck') = 'object' then r->'luck' else '{}' end) limit 40) z
+      where jsonb_typeof(value) = 'number' and abs(case when jsonb_typeof(value) = 'number' then value::text::numeric end) < 1e9), 'lines', jsonb_agg(jsonb_build_array(left(x->>0, 16), left(x->>1, 40), left(x->>2, 300)) order by o))
   from jsonb_array_elements(case when jsonb_typeof(r->'lines') = 'array' then r->'lines' else '[]' end) with ordinality q(x, o)
   where o <= 16 and jsonb_typeof(x) = 'array' and x->>1 <> '' and x->>2 <> '' having count(*) > 0
 $$;
@@ -1003,7 +1008,7 @@ create or replace function holdem.recap() returns jsonb language sql stable set 
     'session', coalesce((select jsonb_agg(jsonb_build_object('pid', x.pid, 'name', x.name, 'buys', cardinality(x.buys), 'bought', (select coalesce(sum(b), 0) from unnest(x.buys) b),
       'now', x.cashed + coalesce((select s.stack + s.pending + case when g.phase in ('idle', 'done') then 0 else s.total end from holdem.seats s where s.pid = x.pid), 0)) order by x.ord) from holdem.session x), '[]'),
     'stats', coalesce((select jsonb_object_agg(pid, jsonb_build_array(hands, vpip, pfr, chances, threes)) from holdem.stats where scope = 'now'), '{}'),
-    'hands', coalesce((select jsonb_agg(jsonb_build_object('no', no, 'board', board, 'two', cardinality(board2) > 0, 'board2', board2, 'result', result,
+    'hands', coalesce((select jsonb_agg(jsonb_build_object('no', no, 'board', board, 'two', cardinality(board2) > 0, 'board2', board2, 'fell', fell, 'result', result,
       'seats', case when (result->>'showdown')::boolean then (select jsonb_agg(e) from jsonb_array_elements(seats) e where e->'cards' <> 'null' and not (e->>'folded')::boolean) end) order by no) from holdem.hands), '[]'))
   from holdem.game g cross join poker.config c left join poker.nights n on n.id = g.night
 $$;

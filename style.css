@@ -345,3 +345,5 @@ body:not(.mini) #chatLog{padding-right:36px}#chat.small{background:rgba(13,13,16
 @container (max-width:760px){#mid .msg.ask{order:-1;max-width:none;font-size:13.5px;padding:4px 10px;white-space:nowrap}#mid:has(.msg.ask) .potrow{display:none}}
 @media(max-width:760px),(max-height:480px){#bar .size .amt{width:112px;font-size:17px;padding:0 9px}}
 #mid .shuf{pointer-events:auto;min-height:44px;padding:0 20px;font-size:16px;margin-top:6px}
+
+.evt{font-size:15px}.evt td,.evt th{padding:8px 4px}.evt td:first-child{overflow-wrap:anywhere}@media(max-width:420px){.evt{font-size:14px}.evt th{font-size:13px}.evt td,.evt th{padding:8px 2px}}
