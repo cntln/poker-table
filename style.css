@@ -347,3 +347,7 @@ body:not(.mini) #chatLog{padding-right:36px}#chat.small{background:rgba(13,13,16
 #mid .shuf{pointer-events:auto;min-height:44px;padding:0 20px;font-size:16px;margin-top:6px}
 
 .evt{font-size:15px}.evt td,.evt th{padding:8px 4px}.evt td:first-child{overflow-wrap:anywhere}@media(max-width:420px){.evt{font-size:14px}.evt th{font-size:13px}.evt td,.evt th{padding:8px 2px}}
+
+.plate,.bet,.pot,.pots{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}.mv small i{font-style:normal;opacity:.8;white-space:nowrap}.mv small i:before{content:'· '}
+.plate .st,.bet,.pot{white-space:nowrap}
+.st,.bet,.pot,.pots{cursor:pointer}@media(hover:hover){.plate .st:hover,.bet:hover,.pot:hover{color:var(--hi)}}@media(max-width:359px){#bar .mv small{font-size:12px}}
