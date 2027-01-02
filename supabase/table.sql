@@ -85,6 +85,7 @@ alter table holdem.hands add column if not exists fell jsonb;                -- 
 alter table holdem.game add column if not exists fell jsonb;
 alter table holdem.game add column if not exists log text;                    -- every bet in this hand: street, seat, move, that seat's total for the street, ! if all in
 alter table holdem.hands add column if not exists log text;
+alter table holdem.seats add column if not exists peek int;                   -- the one card somebody chose to show after the hand
 -- what each player had after every hand: {pid: [chips, bought in]}
 create table if not exists holdem.track (no int primary key, t timestamptz not null default clock_timestamp(), s jsonb not null);
 update holdem.game set started = (select min(t) from holdem.hands) where started is null;
@@ -267,7 +268,7 @@ begin
   b := holdem.after(coalesce(g.button, holdem.rnd(9) + 1), ok);
   if n = 2 then s1 := b; else s1 := holdem.after(b, ok); end if;  -- heads up, the dealer is the small blind
   s2 := holdem.after(s1, ok);
-  update holdem.seats set in_hand = (seat = any(ok)), folded = false, bet = 0, total = 0, acted = false, moved = false, cards = '{}', shown = false, last = null, graced = false,
+  update holdem.seats set in_hand = (seat = any(ok)), folded = false, bet = 0, total = 0, acted = false, moved = false, cards = '{}', shown = false, peek = null, last = null, graced = false,
     vpip = false, pfr = false, chance = false, three = false where true;
   update holdem.game set pf_raises = 0 where true;
   o := b;
@@ -388,16 +389,19 @@ begin
 exception when others then raise warning 'ledger link: %', sqlerrm;
 end $$;
 
--- Squid game: win any pot and your marker goes. The last one holding a marker pays. True if someone just paid.
+-- Squid game: win a pot outright and your marker goes. Splitting one, or taking only one of two boards, isn't a win.
+-- The last one holding a marker pays. True if someone just paid.
 create or replace function holdem.squid() returns boolean language plpgsql volatile set search_path = '' as $$
 declare g holdem.game; m text[]; loser text; others text[]; owe int; share int; got int; owed int; short int := 0; x holdem.seats; nm text;
 begin
   select * into g from holdem.game;
   if not g.squid or cardinality(g.marks) = 0 then return false; end if;
-  m := array(select q from unnest(g.marks) with ordinality u(q, o) where q not in (select w->>'pid' from jsonb_array_elements(g.result->'wins') w) order by o);
+  m := array(select q from unnest(g.marks) with ordinality u(q, o) where q not in (select s.pid from jsonb_array_elements(g.result->'pots') t join holdem.seats s on s.seat = (t#>>'{win,0,0}')::int
+    where (select count(distinct z.v) from jsonb_array_elements(t->'win') b, jsonb_array_elements_text(b) z(v)) = 1
+      and (jsonb_array_length(t->'elig') > 1 or not (g.result->>'showdown')::boolean)) order by o);   -- a leftover side pot nobody else could win doesn't count either
+  if cardinality(m) = 0 then return false; end if;                   -- the last few each won a pot in the same hand, so they all play on
   if cardinality(m) > 1 then update holdem.game set marks = m where true; return false; end if;
   update holdem.game set marks = '{}', squid_in = '{}' where true;   -- the next hand starts a new round
-  if cardinality(m) = 0 then return false; end if;                   -- the last few won together, so nobody pays
   loser := m[1];
   others := array(select q from unnest(g.squid_in) with ordinality u(q, o) where q <> loser order by o);
   if cardinality(others) = 0 then return false; end if;
@@ -593,7 +597,7 @@ end $$;
 -- Between hands: add rebuys that were waiting and let leavers go
 create or replace function holdem.tidy() returns void language plpgsql volatile set search_path = '' as $$
 begin
-  update holdem.seats set stack = stack + pending, pending = 0, in_hand = false, folded = false, bet = 0, total = 0, cards = '{}', shown = false, last = null where true;
+  update holdem.seats set stack = stack + pending, pending = 0, in_hand = false, folded = false, bet = 0, total = 0, cards = '{}', shown = false, peek = null, last = null where true;
   update holdem.session x set cashed = cashed + s.stack from holdem.seats s where s.pid = x.pid and s.leaving;
   delete from holdem.seats where leaving;
   update holdem.game set phase = 'idle', bomb = false, twice = false, rit_open = false, board = '{}', board2 = '{}', result = null, next_at = null, turn = null, sb_seat = null, bb_seat = null where true;
@@ -676,6 +680,7 @@ begin
     'seats', coalesce((select jsonb_agg(jsonb_build_object('seat', s.seat, 'pid', s.pid, 'name', s.name, 'stack', s.stack, 'pending', s.pending, 'away', s.away, 'gone', s.pid = any(g.gone),
         'leaving', s.leaving, 'in_hand', s.in_hand, 'folded', s.folded, 'bet', s.bet, 'total', s.total, 'last', s.last, 'shown', s.shown,
         'cards', case when s.shown or s.pid = my then to_jsonb(s.cards) end,
+        'peek', case when s.peek is not null and not s.shown then (select jsonb_agg(case when c = s.peek then c end order by o) from unnest(s.cards) with ordinality q(c, o)) end,
         'has', case when s.shown and cardinality(g.board) >= 3 then holdem.hand_name(holdem.score(s.cards || g.board)) end,
         'has2', case when s.shown and (g.bomb or g.twice) and cardinality(g.board2) >= 3 then holdem.hand_name(holdem.score(s.cards || g.board2)) end) order by s.seat) from holdem.seats s), '[]'),
     'session', coalesce((select jsonb_agg(jsonb_build_object('pid', x.pid, 'name', x.name, 'buys', x.buys, 'bought', (select coalesce(sum(b), 0) from unnest(x.buys) b),
@@ -832,9 +837,14 @@ begin
   elsif t = 'show' then
     if g.phase <> 'done' or not coalesce(p.in_hand, false) then raise exception 'You can show your cards once the hand is over.'; end if;
     if p.shown then raise exception 'Your cards are already showing.'; end if;
-    update holdem.seats set shown = true where seat = p.seat;
+    if a->'card' is not null and a->'card' <> 'null' then            -- just one of them; asking for the other afterwards shows both
+      if jsonb_typeof(a->'card') <> 'number' or not exists (select 1 from unnest(p.cards) c where c::numeric = (a->>'card')::numeric) then raise exception 'That isn''t one of your cards.'; end if;
+      if p.peek = (a->>'card')::int then raise exception 'That card is already showing.'; end if;
+    end if;
+    update holdem.seats set shown = a->'card' is null or a->'card' = 'null' or peek is not null, peek = coalesce(peek, (a->>'card')::int) where seat = p.seat returning * into p;
     update holdem.game set next_at = greatest(next_at, clock_timestamp() + interval '6 seconds') where true;   -- time for everyone to look
-    update holdem.hands h set seats = (select jsonb_agg(case when (e->>'seat')::int = p.seat then e || jsonb_build_object('cards', to_jsonb(p.cards)) else e end order by o) from jsonb_array_elements(h.seats) with ordinality q(e, o)) where h.no = g.hand_no;
+    update holdem.hands h set seats = (select jsonb_agg(case when (e->>'seat')::int = p.seat then e || case when p.shown then jsonb_build_object('cards', p.cards, 'peek', null)
+      else jsonb_build_object('peek', (select jsonb_agg(case when c = p.peek then c end order by i) from unnest(p.cards) with ordinality z(c, i))) end else e end order by o) from jsonb_array_elements(h.seats) with ordinality q(e, o)) where h.no = g.hand_no;
 
   elsif not host and not (coalesce(my = any(g.cohosts), false) and t in ('start', 'shuffle', 'pause', 'config', 'blinds', 'extras', 'bomb', 'kick', 'sitout', 'undo_buy', 'to_ledger')) then raise exception 'Only the host can do that.';
 
