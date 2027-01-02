@@ -20,6 +20,17 @@ if (qk) { store('pgKey', qk); history.replaceState(null, '', location.pathname);
 const qw = new URLSearchParams(location.search).get('watch'); let watchKey = null;
 try { if (qw) { sessionStorage.setItem('watchKey', qw); history.replaceState(null, '', location.pathname); } if (qk) sessionStorage.removeItem('watchKey'); watchKey = qw || sessionStorage.getItem('watchKey'); } catch { watchKey = qw; }
 const KEY = qk || watchKey || store('pgKey');
+// A screen left open picks up new versions by itself: it looks every few minutes, and swaps over once you've folded or nothing is going on
+const VER = +(document.currentScript?.src.match(/v=(\d+)/)?.[1] || 0); let newer = 0, updated = false;
+try { if (new URLSearchParams(location.search).has('new')) { history.replaceState(null, '', location.pathname); updated = true; } } catch {}
+async function lookForUpdate() { try { const v = +((await (await fetch(`./?look=${Date.now()}`, { cache: 'no-store' })).text()).match(/app\.js\?v=(\d+)/)?.[1] || 0); if (v > VER) newer = v; } catch {} }
+function swapOver() {
+  if (!newer || !S || busy || document.hidden || $('#dlg').open || !$('#rx').hidden || $('#chatIn').value || document.activeElement?.matches?.('input')) return;
+  const g = S.game, m = S.seats.find(s => s.pid === S.me.pid), free = g.phase === 'idle' || (g.phase !== 'done' && (!m || !m.in_hand || m.folded)); if (!free || S.rit) return;
+  try { if (sessionStorage.getItem('swapped') === String(newer)) return; sessionStorage.setItem('swapped', newer); } catch { return; }   // one try for each version, so it can never go round in circles
+  location.replace(`${location.pathname}?new=${newer}`);
+}
+if (VER) { setInterval(lookForUpdate, 180000); setInterval(swapOver, 4000); document.addEventListener('visibilitychange', () => { if (!document.hidden) lookForUpdate(); }); }
 let S = null, skew = 0, busy = false, wheel = 0, sndWait = 0, guard = 0, showing = 0, showTimer = null, raise = null, betKey = '', lastTurn = '', touched = false, warned = '', wonHand = null, shownBoard = '', dlg = null, dlgSig = '', ask = null, fails = 0, actx = null;
 
 /* Each player's own look and sound, kept on this device */
@@ -320,15 +331,17 @@ function blot(drips) {
   return `<svg viewBox="0 0 120 120" aria-hidden="true"><g fill="#3f1c86" stroke="#a77bf5" stroke-width="2.2" stroke-linejoin="round" paint-order="stroke">${run}<path d="${d}Z"/>${dots}</g><ellipse cx="46" cy="38" rx="12" ry="5" fill="#fff" opacity=".38" transform="rotate(-24 46 38)"/></svg>`;
 }
 function inkSquid(pid) {
-  if (pref.anim === 'off' || document.hidden || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  if (pref.anim === 'off' || document.hidden) return;
+  // phones set to reduce motion get the same picture, but it fades in and out instead of moving
+  const calm = matchMedia('(prefers-reduced-motion:reduce)').matches, fade = (e, from, ms, top) => e.animate([{ opacity: 0 }, { opacity: top, offset: .12 }, { opacity: top, offset: .8 }, { opacity: 0 }], { duration: ms, delay: from, fill: 'both' });
   const fx = $('#fx'), F = fx.getBoundingClientRect(), x = S.seats.find(s => s.pid === pid), el = x && $(`[data-seat="${x.seat}"] .plate`), R = el?.getBoundingClientRect(), size = Math.max(110, Math.min(210, F.width * .24, F.height * .42)), cx = F.width / 2, M = $('#mid .sqmsg')?.getBoundingClientRect(), cy = Math.max(size * .55, Math.min(F.height * .46, M ? M.y - F.y - size * .6 : 9999));   // above the message, so you can read who it was
-  const put = (cls, html, css, life) => { const e = document.createElement('div'); e.className = cls; e.innerHTML = html; e.style.cssText = css; fx.append(e); setTimeout(() => e.remove(), life); return e; };
+  const put = (cls, html, css, life) => { const e = document.createElement('div'); e.className = cls; e.innerHTML = html; e.style.cssText = css; if (calm) e.style.transform = 'translate(-50%,-50%)'; fx.append(e); if (calm) cls === 'squid' ? fade(e, 0, 2900, 1) : fade(e, 850, 3700, .94); setTimeout(() => e.remove(), life); return e; };
   fx.querySelectorAll('.squid,.ink,.jet').forEach(e => e.remove());
   const tx = R ? R.x + R.width / 2 - F.x : cx, ty = R ? R.y + R.height / 2 - F.y : cy, mx = cx, my = cy + size * .13, dx = tx - mx, dy = ty - my, lean = R ? Math.max(-22, Math.min(22, dx / F.width * 60)) : 0;
   put('squid', SQUID, `left:${cx}px;top:${cy}px;width:${size}px;--lean:${lean}deg;--kx:${R ? -Math.sign(dx) * 12 : 0}px`, 3000);
   if (!R) return;
   // the jet: blobs leave its mouth one after another, and land on the seat
-  for (let i = 0; i < 14; i++) put('jet', '', `left:${mx}px;top:${my}px;--s:${(size * (.06 + Math.random() * .09)).toFixed(0)}px;--x:${(dx + (Math.random() - .5) * R.width * .7).toFixed(0)}px;--y:${(dy + (Math.random() - .5) * R.height * .8).toFixed(0)}px;--hx:${(dx * .5).toFixed(0)}px;--hy:${(dy * .5 - size * .22).toFixed(0)}px;animation-delay:${650 + i * 26}ms`, 1700);
+  if (!calm) for (let i = 0; i < 14; i++) put('jet', '', `left:${mx}px;top:${my}px;--s:${(size * (.06 + Math.random() * .09)).toFixed(0)}px;--x:${(dx + (Math.random() - .5) * R.width * .7).toFixed(0)}px;--y:${(dy + (Math.random() - .5) * R.height * .8).toFixed(0)}px;--hx:${(dx * .5).toFixed(0)}px;--hy:${(dy * .5 - size * .22).toFixed(0)}px;animation-delay:${650 + i * 26}ms`, 1700);
   const mineToo = pid === S.me.pid, w = mineToo ? R.width * .95 : Math.max(R.width * 1.25, 120), low = mineToo ? w * .36 : 0;   // your own sits lower, clear of the buttons for showing your cards
   put('ink', blot(true), `left:${tx}px;top:${ty + low}px;width:${w}px;animation-delay:900ms`, 4700);
   for (let i = 0; i < 3; i++) put('ink', blot(false), `left:${tx + (Math.random() - .5) * R.width * 1.5}px;top:${ty + (mineToo ? Math.random() * .8 + .3 : (Math.random() - .5) * 2) * R.height}px;width:${w * (.25 + Math.random() * .2)}px;animation-delay:${940 + i * 60}ms`, 4700);
@@ -765,5 +778,6 @@ $('#dlg').addEventListener('submit', async e => {
   if (await send(a)) { shut(); if (f === 'config' || f === 'extras' || f === 'blinds') toast('Settings saved.'); }
 });
 $('#bRanks').onclick = () => openDlg('ranks'); $('#bHands').onclick = () => S && openDlg('hands'); $('#bScores').onclick = () => S && openDlg('scores'); $('#bPrefs').onclick = () => openDlg('prefs'); $('#bHost').onclick = () => S && openDlg('host');
+if (updated) setTimeout(() => toast('Table updated. Tap anywhere to keep the sound on'), 900);
 loop();
 }
