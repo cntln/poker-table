@@ -374,3 +374,4 @@ body:not(.mini) #chatLog{padding-right:36px}#chat.small{background:rgba(13,13,16
 @keyframes jet{0%{opacity:0;transform:scale(.4)}8%{opacity:1}50%{transform:translate(var(--hx),var(--hy)) scale(1.05)}99%{opacity:1;transform:translate(var(--x),var(--y)) scale(1.3)}100%{opacity:0;transform:translate(var(--x),var(--y)) scale(1.3)}}
 .ink{z-index:1;transform:translate(-50%,-50%) scale(0);opacity:0;animation:ink 3.6s both}@keyframes ink{0%{transform:translate(-50%,-50%) scale(.1);opacity:0}3%{transform:translate(-50%,-50%) scale(1.18);opacity:var(--a,.94)}7%{transform:translate(-50%,-50%) scale(1)}70%{opacity:var(--a,.94)}100%{transform:translate(-50%,-44%) scale(1.02);opacity:0}}
 .ink .drip{transform-origin:0 66px;animation:drip 2.2s .95s ease-in both}@keyframes drip{from{transform:scaleY(.1)}}
+@container (max-width:760px){#mid:has(.sev+.sqmsg) .sqmsg{font-size:12.5px;line-height:1.25;padding:3px 9px;border-width:1px;border-radius:9px}#mid:has(.sev+.sqmsg){gap:3px}}

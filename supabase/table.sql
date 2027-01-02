@@ -83,6 +83,7 @@ end $$;
 alter table holdem.hands add column if not exists board2 int[] not null default '{}';
 alter table holdem.hands add column if not exists fell jsonb;                -- what each seat had in when the flop, turn and river were dealt
 alter table holdem.game add column if not exists fell jsonb;
+alter table holdem.game add column if not exists seven_bb int not null default 2;   -- what everyone dealt in pays whoever wins with 7-2, in big blinds; 0 is off
 alter table holdem.game add column if not exists log text;                    -- every bet in this hand: street, seat, move, that seat's total for the street, ! if all in
 alter table holdem.hands add column if not exists log text;
 alter table holdem.seats add column if not exists peek int;                   -- the one card somebody chose to show after the hand
@@ -427,6 +428,32 @@ begin
   return true;
 end $$;
 
+-- Win a pot outright with 7-2 and everyone else who was dealt in pays a bonus. It's paid by itself, so the cards are turned over.
+-- Nobody pays more than they have at the table, and being handed the blinds doesn't count
+create or replace function holdem.seven() returns boolean language plpgsql volatile set search_path = '' as $$
+declare g holdem.game; w record; y record; fee int; got int; sum int; hit boolean := false; list jsonb := '[]';
+begin
+  select * into g from holdem.game; fee := g.seven_bb * g.bb;
+  if coalesce(fee, 0) = 0 then return false; end if;
+  for w in select s.seat, s.pid, s.name from holdem.seats s where s.in_hand and not s.folded and (cardinality(g.board) > 0 or s.vpip)
+      and (select array_agg(c / 4 order by c / 4) from unnest(s.cards) c) = '{0,5}'
+      and exists (select 1 from jsonb_array_elements(g.result->'pots') t where (t#>>'{win,0,0}')::int = s.seat
+        and (select count(distinct z.v) from jsonb_array_elements(t->'win') b, jsonb_array_elements_text(b) z(v)) = 1
+        and (jsonb_array_length(t->'elig') > 1 or not (g.result->>'showdown')::boolean)) order by s.seat loop
+    sum := 0;
+    for y in select seat, stack, pending from holdem.seats where in_hand and seat <> w.seat order by seat loop
+      got := least(fee, y.stack + y.pending); continue when got = 0;
+      update holdem.seats set stack = stack - least(got, y.stack), pending = pending - greatest(got - y.stack, 0) where seat = y.seat;
+      sum := sum + got;
+    end loop;
+    continue when sum = 0;
+    update holdem.seats set stack = stack + sum, shown = true where seat = w.seat; hit := true;
+    list := list || jsonb_build_object('seat', w.seat, 'pid', w.pid, 'name', w.name, 'each', fee, 'got', sum);
+  end loop;
+  if hit then update holdem.game set result = result || jsonb_build_object('seven', list), next_at = next_at + interval '3 seconds' where true; end if;
+  return hit;
+end $$;
+
 create or replace function holdem.finish() returns void language plpgsql volatile set search_path = '' as $$
 declare
   g holdem.game; live int; lvl int; prev int := 0; amt int; elig int[]; win int[]; best int; share int; odd int; w int; o int;
@@ -492,6 +519,7 @@ begin
       select pid, 'now', 1, vpip::int, pfr::int, chance::int, three::int from holdem.seats where in_hand
       on conflict (pid, scope) do update set hands = x.hands + 1, vpip = x.vpip + excluded.vpip, pfr = x.pfr + excluded.pfr, chances = x.chances + excluded.chances, threes = x.threes + excluded.threes;
   end if;
+  perform holdem.seven();
   paid := holdem.squid();
   if paid then update holdem.game set next_at = next_at + interval '4 seconds' where true; end if;
   insert into holdem.hands (no, board, board2, fell, log, seats, result)
@@ -675,7 +703,7 @@ begin
       'phase', g.phase, 'runout', g.runout, 'button', g.button, 'turn', g.turn, 'cur_bet', g.cur_bet, 'min_raise', g.min_raise, 'board', g.board,
       'deadline', (extract(epoch from g.deadline) * 1000)::bigint, 'result', g.result, 'acts', g.acts,
       'started', (extract(epoch from g.started) * 1000)::bigint, 'twice', g.twice, 'shuffled', g.shuffled, 'rit', g.rit, 'bank_n', g.bank_n, 'bomb', g.bomb, 'bomb_next', g.bomb_next, 'bomb_pct', g.bomb_pct, 'bomb_ante', g.bomb_ante, 'board2', g.board2,
-      'match', g.match, 'squid', g.squid, 'squid_bb', g.squid_bb, 'squid_each', g.squid_each, 'marks', g.marks),
+      'match', g.match, 'squid', g.squid, 'squid_bb', g.squid_bb, 'squid_each', g.squid_each, 'marks', g.marks, 'seven_bb', g.seven_bb),
     'back', case when p.seat is null then coalesce((select cashed from holdem.session where pid = my), 0) else 0 end,
     'seats', coalesce((select jsonb_agg(jsonb_build_object('seat', s.seat, 'pid', s.pid, 'name', s.name, 'stack', s.stack, 'pending', s.pending, 'away', s.away, 'gone', s.pid = any(g.gone),
         'leaving', s.leaving, 'in_hand', s.in_hand, 'folded', s.folded, 'bet', s.bet, 'total', s.total, 'last', s.last, 'shown', s.shown,
@@ -889,7 +917,8 @@ begin
   elsif t = 'extras' then
     if (a->>'bomb_pct')::int not between 0 and 100 or (a->>'bomb_ante')::int not between 1 and 100 then raise exception 'Bomb pots: the chance goes from 0 to 100%%, and the ante from 1 to 100 big blinds.'; end if;
     if (a->>'squid_bb')::int not between 1 and 500 then raise exception 'Squid game: pick from 1 to 500 big blinds.'; end if;
-    update holdem.game set bomb_pct = (a->>'bomb_pct')::int, bomb_ante = (a->>'bomb_ante')::int, squid = (a->>'squid')::boolean, squid_bb = (a->>'squid_bb')::int,
+    if coalesce((a->>'seven_bb')::int, 0) not between 0 and 100 then raise exception '7-2 bonus: pick from 0 to 100 big blinds. 0 turns it off.'; end if;
+    update holdem.game set seven_bb = coalesce((a->>'seven_bb')::int, seven_bb), bomb_pct = (a->>'bomb_pct')::int, bomb_ante = (a->>'bomb_ante')::int, squid = (a->>'squid')::boolean, squid_bb = (a->>'squid_bb')::int,
       squid_each = (a->>'squid_each')::boolean, marks = case when (a->>'squid')::boolean then marks else '{}' end, squid_in = case when (a->>'squid')::boolean then squid_in else '{}' end where true;
   elsif t = 'config' then
     if (a->>'sb')::int < 1 or (a->>'bb')::int < (a->>'sb')::int or (a->>'bb')::int > 1000000 then raise exception 'Check the blinds.'; end if;
