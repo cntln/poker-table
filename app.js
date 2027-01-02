@@ -214,7 +214,7 @@ function events(a, b) {
   if (gb.shuffled && !ga.shuffled) { out.push('deal'); banner('Seats shuffled', b.me.seat ? `You’re now in seat ${b.me.seat}` : '', null, 4000, 'plain'); }
   if (gb.bb !== ga.bb || gb.sb !== ga.sb) setTimeout(() => banner(`Blinds are now ${usd(gb.sb)}/${usd(gb.bb)}`, gb.up_mins > 0 && gb.up_how !== 'alert' ? `Next rise in ${gb.up_mins} minutes` : ''), 300);
   if (gb.no > ga.no && gb.phase !== 'done') { out.push(gb.bomb ? 'bomb' : 'deal'); if (gb.bomb) banner('💣 Bomb pot', 'Two boards. Best hand on each wins half', null, 3600); }
-  if (gb.phase === 'done' && gb.result.squid && !(ga.no === gb.no && ga.phase === 'done')) setTimeout(() => sfx('squid'), badBeat(b) ? 3900 : 1500);   // after the bad beat sound, if there is one
+  if (gb.phase === 'done' && gb.result.squid && !(ga.no === gb.no && ga.phase === 'done')) { const t = badBeat(b) ? 3900 : 1500, no = gb.no, pid = gb.result.squid.pid; setTimeout(() => S && S.game.no === no && inkSquid(pid), t - 650); setTimeout(() => sfx('squid'), t); }   // after the bad beat sound, if there is one
   if (same && gb.board.length > ga.board.length) out.push('flip');
   // an all in is a longer sound, so whatever comes next waits for it to land
   const heard = [...new Set(out)].slice(0, 3); let at = 0; for (const n of heard) { sfx(n, at); at += n === 'allin' ? 1.5 : n === 'bomb' ? 2 : .28; }
@@ -308,6 +308,32 @@ function badBeat(v, own) {
   for (const [n, name] of [[4, 'turn'], [3, 'flop']]) odds(P.map(s => s.cards), g.board.slice(0, n)).forEach((q, i) => { if (lost[i] && q >= FAV && (!best || q > best.q)) best = { q, seat: P[i].seat, name: P[i].name, say: `was ${Math.min(99, Math.round(q * 100))}% to win on the ${name}` }; });
   if (!best) P.forEach((s, i) => { const k = power([...s.cards, ...g.board]); if (lost[i] && k >= 6e6 && (!best || k > best.k)) best = { k, seat: s.seat, name: s.name, say: `lost with ${k >= 8e6 ? 'a straight flush' : k >= 7e6 ? 'four of a kind' : 'a full house'}` }; });
   return memo[g.no] = best;
+}
+// The squid pops up, takes aim and covers whoever lost in ink, in time with its sound. Only things the browser can move without redrawing the table
+const SQUID = `<svg viewBox="0 0 200 250" aria-hidden="true"><g class="legs" fill="none" stroke="#e8467c" stroke-width="15" stroke-linecap="round"><path d="M58 158C40 186 62 204 42 236"/><path d="M78 168C68 196 88 212 74 244"/><path d="M122 168C132 196 112 212 126 244"/><path d="M142 158C160 186 138 204 158 236"/><path d="M46 146C14 158 26 196 6 206" stroke="#f46a98" stroke-width="12"/><path d="M154 146C186 158 174 196 194 206" stroke="#f46a98" stroke-width="12"/></g><path d="M100 6C128 30 152 58 158 92L188 84C192 108 176 128 158 130C156 160 134 178 100 178C66 178 44 160 42 130C24 128 8 108 12 84L42 92C48 58 72 30 100 6Z" fill="#f2557f"/><path d="M100 6C72 30 48 58 42 92V130C44 160 66 178 100 178C74 160 64 130 66 96C68 60 82 30 100 6Z" fill="#ff86a6" opacity=".65"/><circle cx="92" cy="44" r="6" fill="#ffc2d2"/><circle cx="116" cy="58" r="8" fill="#ffc2d2"/><circle cx="90" cy="70" r="5" fill="#ffc2d2"/><ellipse cx="76" cy="116" rx="19" ry="21" fill="#fff"/><ellipse cx="124" cy="116" rx="19" ry="21" fill="#fff"/><circle cx="79" cy="120" r="10" fill="#180c1e"/><circle cx="121" cy="120" r="10" fill="#180c1e"/><circle cx="83" cy="115" r="3.6" fill="#fff"/><circle cx="125" cy="115" r="3.6" fill="#fff"/><path d="M54 92L92 106M146 92L108 106" stroke="#8d1f48" stroke-width="8" stroke-linecap="round"/><g class="mouth"><ellipse cx="100" cy="152" rx="15" ry="12" fill="#8d1f48"/><ellipse cx="100" cy="153" rx="8" ry="6" fill="#180c1e"/></g></svg>`;
+// A blot with a rough edge and a few drips, different every time
+function blot(drips) {
+  const n = 22, p = []; for (let i = 0; i < n; i++) { const a = i / n * 6.283, q = i % 2 ? 27 + Math.random() * 8 : 37 + Math.random() * 12; p.push([60 + Math.cos(a) * q, 52 + Math.sin(a) * q * .86]); }
+  const mid = (a, b) => `${((a[0] + b[0]) / 2).toFixed(1)} ${((a[1] + b[1]) / 2).toFixed(1)}`; let d = `M${mid(p[n - 1], p[0])}`; p.forEach((q, i) => { d += `Q${q[0].toFixed(1)} ${q[1].toFixed(1)} ${mid(q, p[(i + 1) % n])}`; });
+  const dots = Array.from({ length: 8 }, () => { const a = Math.random() * 6.283, q = 50 + Math.random() * 9; return `<circle cx="${(60 + Math.cos(a) * q).toFixed(1)}" cy="${(54 + Math.sin(a) * q * .8).toFixed(1)}" r="${(1.5 + Math.random() * 4).toFixed(1)}"/>`; }).join('');
+  const run = drips ? [34, 53, 70, 86].map(x => `<rect class="drip" x="${x}" y="66" width="${(5 + Math.random() * 4).toFixed(1)}" height="${(26 + Math.random() * 26).toFixed(0)}" rx="4"/>`).join('') : '';
+  return `<svg viewBox="0 0 120 120" aria-hidden="true"><g fill="#3f1c86" stroke="#a77bf5" stroke-width="2.2" stroke-linejoin="round" paint-order="stroke">${run}<path d="${d}Z"/>${dots}</g><ellipse cx="46" cy="38" rx="12" ry="5" fill="#fff" opacity=".38" transform="rotate(-24 46 38)"/></svg>`;
+}
+function inkSquid(pid) {
+  if (pref.anim === 'off' || document.hidden || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  const fx = $('#fx'), F = fx.getBoundingClientRect(), x = S.seats.find(s => s.pid === pid), el = x && $(`[data-seat="${x.seat}"] .plate`), R = el?.getBoundingClientRect(), size = Math.max(110, Math.min(210, F.width * .24, F.height * .42)), cx = F.width / 2, M = $('#mid .sqmsg')?.getBoundingClientRect(), cy = Math.max(size * .55, Math.min(F.height * .46, M ? M.y - F.y - size * .6 : 9999));   // above the message, so you can read who it was
+  const put = (cls, html, css, life) => { const e = document.createElement('div'); e.className = cls; e.innerHTML = html; e.style.cssText = css; fx.append(e); setTimeout(() => e.remove(), life); return e; };
+  fx.querySelectorAll('.squid,.ink,.jet').forEach(e => e.remove());
+  const tx = R ? R.x + R.width / 2 - F.x : cx, ty = R ? R.y + R.height / 2 - F.y : cy, mx = cx, my = cy + size * .13, dx = tx - mx, dy = ty - my, lean = R ? Math.max(-22, Math.min(22, dx / F.width * 60)) : 0;
+  put('squid', SQUID, `left:${cx}px;top:${cy}px;width:${size}px;--lean:${lean}deg;--kx:${R ? -Math.sign(dx) * 12 : 0}px`, 3000);
+  if (!R) return;
+  // the jet: blobs leave its mouth one after another, and land on the seat
+  for (let i = 0; i < 14; i++) put('jet', '', `left:${mx}px;top:${my}px;--s:${(size * (.06 + Math.random() * .09)).toFixed(0)}px;--x:${(dx + (Math.random() - .5) * R.width * .7).toFixed(0)}px;--y:${(dy + (Math.random() - .5) * R.height * .8).toFixed(0)}px;--hx:${(dx * .5).toFixed(0)}px;--hy:${(dy * .5 - size * .22).toFixed(0)}px;animation-delay:${650 + i * 26}ms`, 1700);
+  const mineToo = pid === S.me.pid, w = mineToo ? R.width * .95 : Math.max(R.width * 1.25, 120), low = mineToo ? w * .36 : 0;   // your own sits lower, clear of the buttons for showing your cards
+  put('ink', blot(true), `left:${tx}px;top:${ty + low}px;width:${w}px;animation-delay:900ms`, 4700);
+  for (let i = 0; i < 3; i++) put('ink', blot(false), `left:${tx + (Math.random() - .5) * R.width * 1.5}px;top:${ty + (mineToo ? Math.random() * .8 + .3 : (Math.random() - .5) * 2) * R.height}px;width:${w * (.25 + Math.random() * .2)}px;animation-delay:${940 + i * 60}ms`, 4700);
+  // if it's you, some of it gets on your screen, kept to the edges so you can still see the cards
+  if (mineToo) for (const [l, t, k] of [[.1, .2, .2], [.9, .16, .24], [.17, .7, .16], [.84, .62, .17]]) put('ink', blot(true), `left:${F.width * l}px;top:${F.height * t}px;width:${Math.max(90, F.width * k)}px;--a:.9;animation-delay:${930 + Math.random() * 160}ms`, 4700);
 }
 function confetti() {
   if (pref.anim === 'off' || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
